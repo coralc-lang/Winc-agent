@@ -254,6 +254,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 summary,
                 diff,
                 output,
+                language,
                 ..
             } => {
                 if let Some(diff) = diff {
@@ -268,6 +269,16 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                             ]
                         }));
                     }
+                } else if let Some(lang) = language {
+                    messages.push(json!({
+                        "type": "box",
+                        "style": "card",
+                        "gap": 6,
+                        "children": [
+                            { "type": "text", "muted": true, "text": clip_chars(summary, 300) },
+                            { "type": "markdown", "source": fence(lang, content, 14_000) }
+                        ]
+                    }));
                 } else if let Some(output) = output {
                     if !output.trim().is_empty() {
                         messages.push(json!({
@@ -337,6 +348,88 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             "type": "text",
             "muted": true,
             "text": clip_chars(&state.chat_status, 500)
+        }));
+    }
+    let changes_start = state.file_changes.len().saturating_sub(8);
+    for change in &state.file_changes[changes_start..] {
+        let accepted = change.hunks.iter().filter(|hunk| hunk.accepted).count();
+        let total = change.hunks.len();
+        let mut card: Vec<Value> = vec![
+            json!({
+                "type": "text",
+                "spans": [
+                    { "text": format!("Changes · {}", change.rel), "bold": true },
+                    { "text": format!("   {accepted}/{total} hunks applied"), "dim": true }
+                ]
+            }),
+            json!({
+                "type": "box",
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "button",
+                        "id": format!("change_accept_all_{}", change.id),
+                        "text": "Accept all",
+                        "disabled": busy || accepted == total
+                    },
+                    {
+                        "type": "button",
+                        "id": format!("change_reject_all_{}", change.id),
+                        "text": "Reject all",
+                        "disabled": busy || accepted == 0
+                    }
+                ]
+            }),
+        ];
+        for (index, hunk) in change.hunks.iter().enumerate().take(24) {
+            card.push(json!({
+                "type": "text",
+                "muted": true,
+                "text": format!(
+                    "Hunk {} · {}",
+                    index + 1,
+                    if hunk.accepted { "applied" } else { "rejected" }
+                )
+            }));
+            card.push(json!({
+                "type": "markdown",
+                "source": fence("diff", &crate::changes::hunk_diff(change, index), 10_000)
+            }));
+            if hunk.accepted {
+                card.push(json!({
+                    "type": "button",
+                    "id": format!("change_reject_{}_{}", change.id, index),
+                    "text": "Reject hunk",
+                    "icon": "winc:delete",
+                    "compact": true,
+                    "tooltip": "Reject this hunk and restore the original lines",
+                    "disabled": busy
+                }));
+            } else {
+                card.push(json!({
+                    "type": "button",
+                    "id": format!("change_accept_{}_{}", change.id, index),
+                    "text": "Accept hunk",
+                    "icon": "winc:check",
+                    "compact": true,
+                    "tooltip": "Apply this hunk again",
+                    "disabled": busy
+                }));
+            }
+        }
+        if change.hunks.len() > 24 {
+            card.push(json!({
+                "type": "text",
+                "muted": true,
+                "text": format!("… and {} more hunks", change.hunks.len() - 24)
+            }));
+        }
+        messages.push(json!({
+            "type": "box",
+            "style": "card",
+            "gap": 6,
+            "children": card
         }));
     }
     let suggestions = crate::commands::matching(&state.input);

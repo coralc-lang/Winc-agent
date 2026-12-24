@@ -270,6 +270,28 @@ def main():
         frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "prompt") is not None and node_by_id({"params": p}, "close_settings") is None)
         with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
             assert f.read() == "hello world\n"
+        reject_id = next(
+            n["id"]
+            for n in walk_nodes(final["params"]["nodes"])
+            if str(n.get("id", "")).startswith("change_reject_")
+            and not str(n.get("id", "")).startswith("change_reject_all_")
+        )
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": reject_id})
+        rejected = frames.wait_render(lambda p: p.get("page") == "agent" and "rejected" in json.dumps(p))
+        assert rejected
+        with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
+            assert f.read() == ""
+        accept_id = next(
+            n["id"]
+            for n in walk_nodes(rejected["params"]["nodes"])
+            if str(n.get("id", "")).startswith("change_accept_")
+            and not str(n.get("id", "")).startswith("change_accept_all_")
+        )
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": accept_id})
+        accepted = frames.wait_render(lambda p: p.get("page") == "agent" and "hunks applied" in json.dumps(p) and "rejected" not in json.dumps(p))
+        assert accepted
+        with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
+            assert f.read() == "hello world\n"
         diff_requests = [r for r in frames.requests if r.get("method") == "winc/showDiff"]
         assert diff_requests, "expected a native diff request"
         diff_params = diff_requests[-1]["params"]

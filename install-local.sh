@@ -15,6 +15,7 @@ config_path, state_path = sys.argv[1], sys.argv[2]
 plugin_id = "cerie.winc-agent"
 activation = '{"commands":{"linux":"${plugin:dir}/bin/winc-agent","macos":"${plugin:dir}/bin/winc-agent","windows":"${plugin:dir}/bin/winc-agent"},"documents":[]}'
 permissions = [
+    {"kind": "file", "scope": "all"},
     {"kind": "process", "command": "bash"},
     {"kind": "process", "command": "cmd"},
     {"kind": "process", "command": "curl"},

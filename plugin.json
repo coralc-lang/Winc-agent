@@ -9,6 +9,7 @@
   "winc": ">=0.3.1031-nightly.3",
   "license": "MIT",
   "permissions": [
+    { "kind": "file", "scope": "all" },
     { "kind": "process", "command": "${plugin:dir}/bin/winc-agent" },
     { "kind": "process", "command": "curl" },
     { "kind": "process", "command": "bash" },

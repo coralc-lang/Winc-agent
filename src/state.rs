@@ -27,6 +27,23 @@ pub struct SessionInfo {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Hunk {
+    pub old_start: usize,
+    pub old_len: usize,
+    pub new_lines: Vec<String>,
+    pub accepted: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileChange {
+    pub id: String,
+    pub rel: String,
+    pub path: PathBuf,
+    pub old: String,
+    pub hunks: Vec<Hunk>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ToolCall {
     pub id: String,
     pub name: String,
@@ -52,6 +69,8 @@ pub enum History {
         summary: String,
         diff: Option<String>,
         output: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
     },
 }
 
@@ -122,6 +141,8 @@ pub struct AppState {
     pub history: Vec<History>,
     pub session_id: Option<String>,
     pub sessions: Vec<SessionInfo>,
+    pub file_changes: Vec<FileChange>,
+    pub change_counter: u64,
     pub compacted_context: Option<String>,
     pub compacted_until: usize,
     pub usage: Usage,
@@ -139,7 +160,6 @@ pub struct AppState {
     pub near_end: bool,
     pub busy: bool,
     pub cancel: Option<CancelToken>,
-    pub diff_counter: u64,
     pub initialized: bool,
 }
 
@@ -162,6 +182,8 @@ impl AppState {
             history: Vec::new(),
             session_id: None,
             sessions: Vec::new(),
+            file_changes: Vec::new(),
+            change_counter: 0,
             compacted_context: None,
             compacted_until: 0,
             usage: Usage::default(),
@@ -179,7 +201,6 @@ impl AppState {
             near_end: true,
             busy: false,
             cancel: None,
-            diff_counter: 0,
             initialized: false,
         }
     }

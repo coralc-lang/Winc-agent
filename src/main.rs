@@ -1,4 +1,5 @@
 mod agent;
+mod changes;
 mod commands;
 mod compact;
 mod config;
@@ -283,6 +284,30 @@ fn apply_custom_url(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
 }
 
 fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
+    if let Some(rest) = id.strip_prefix("change_accept_all_") {
+        changes::set_all(shared, outbox, rest, true);
+        return;
+    }
+    if let Some(rest) = id.strip_prefix("change_reject_all_") {
+        changes::set_all(shared, outbox, rest, false);
+        return;
+    }
+    if let Some(rest) = id.strip_prefix("change_accept_") {
+        if let Some((change_id, index)) = rest.rsplit_once('_') {
+            if let Ok(index) = index.parse::<usize>() {
+                changes::set_hunk(shared, outbox, change_id, index, true);
+            }
+        }
+        return;
+    }
+    if let Some(rest) = id.strip_prefix("change_reject_") {
+        if let Some((change_id, index)) = rest.rsplit_once('_') {
+            if let Ok(index) = index.parse::<usize>() {
+                changes::set_hunk(shared, outbox, change_id, index, false);
+            }
+        }
+        return;
+    }
     if let Some(index) = id.strip_prefix("session_open_") {
         if let Ok(index) = index.parse::<usize>() {
             let (busy, id) = {

@@ -9,14 +9,15 @@ Winc Agent is a native AI coding-agent plugin for [Winc](https://winc.si). It ru
 - **Many providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, Groq, Mistral, xAI, Together AI, Fireworks AI, Z.ai (GLM API and Coding Plan), Ollama, LM Studio, and a generic custom OpenAI-compatible endpoint.
 - **Custom providers**: add named OpenAI-compatible, Anthropic, or Gemini endpoints from Settings, including local models; optional default model fallback when `/models` is unavailable.
 - **Live model lists**: selecting a provider loads models from its API. Keys are user supplied and stored separately from Winc's config.
-- **Agent tools**: read files, list folders, search text, write/replace files, and run shell commands in the workspace.
-- **Permission controls**: approval cards for edits and commands, plus bottom-panel permission modes: Default, Auto-approve edits, Auto-approve commands, and Allow all (YOLO).
-- **Diffs**: inline diff cards in chat and native Winc diff tabs opened when edits are approved.
+- **Agent tools**: read files, list folders, search text, write/replace files, and run shell commands in the workspace. File snippets in chat use syntax highlighting when the language is supported.
+- **Permission controls**: approval cards for edits and commands, plus bottom-panel permission modes: Default, Auto-approve edits, Auto-approve commands, and Allow all (YOLO). Settings and permission mode remain usable while the agent is running.
+- **Diffs and review**: inline diff cards with per-file and per-hunk Accept/Reject, native Winc diff tabs, and rollback of rejected hunks to the original file output.
 - **Thinking strength**: Default, Low, Medium, High, mapped to provider-specific reasoning parameters.
 - **Usage display**: input/output token totals and current context size in the footer, with `/usage` for details.
 - **Compaction**: `/compact` or automatic compaction by message interval and/or context-token threshold. The model writes a JSON summary containing tasks, repository overview, decisions, files, context, next steps, and open questions. Compacted context is reused in later turns.
 - **Slash commands**: typing `/` shows filtering, clickable suggestions. Commands include `/help`, `/compact`, `/model`, `/provider`, `/thinking`, `/permissions`, `/yolo`, `/sessions`, `/session`, `/new`, `/delete`, `/usage`, `/history`, and `/settings`.
 - **Provider correctness**: Gemini tool-call history preserves exact response parts including `thoughtSignature`; OpenAI-compatible and Anthropic use their native tool-call formats.
+- **Open JSON files**: History and compaction JSON buttons open their files in Winc using the declared file permission.
 
 ## Requirements
 

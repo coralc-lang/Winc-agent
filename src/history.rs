@@ -23,6 +23,10 @@ pub struct SavedSession {
     pub compacted_until: usize,
     #[serde(default)]
     pub usage: Usage,
+    #[serde(default)]
+    pub file_changes: Vec<crate::state::FileChange>,
+    #[serde(default)]
+    pub change_counter: u64,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
@@ -204,6 +208,8 @@ fn load_file(workspace: Option<&Path>) -> SavedWorkspace {
             compacted_context: None,
             compacted_until: 0,
             usage: Usage::default(),
+            file_changes: Vec::new(),
+            change_counter: 0,
         });
         write_file(workspace, &saved);
     }
@@ -253,6 +259,8 @@ pub fn load_into_state(state: &mut AppState) {
     state.compacted_until = 0;
     state.usage = Usage::default();
     state.last_context_tokens = 0;
+    state.file_changes.clear();
+    state.change_counter = 0;
     state.sessions = list_sessions(state.workspace.as_deref());
 }
 
@@ -275,6 +283,8 @@ pub fn start_new(shared: &Shared) {
         state.compacted_until = 0;
         state.usage = Usage::default();
         state.last_context_tokens = 0;
+        state.file_changes.clear();
+        state.change_counter = 0;
         state.pending = None;
         state.near_end = true;
     }
@@ -299,6 +309,8 @@ pub fn select_session(shared: &Shared, id: Option<&str>) {
         state.compacted_until = session.compacted_until.min(state.history.len());
         state.usage = session.usage;
         state.last_context_tokens = 0;
+        state.file_changes = session.file_changes;
+        state.change_counter = session.change_counter;
         state.pending = None;
         state.chat_status.clear();
         state.near_end = true;
@@ -307,7 +319,16 @@ pub fn select_session(shared: &Shared, id: Option<&str>) {
 }
 
 pub fn save_current(shared: &Shared) {
-    let (workspace, history, active, compacted_context, compacted_until, usage) = {
+    let (
+        workspace,
+        history,
+        active,
+        compacted_context,
+        compacted_until,
+        usage,
+        file_changes,
+        change_counter,
+    ) = {
         let Ok(state) = shared.lock() else { return };
         (
             state.workspace.clone(),
@@ -316,6 +337,8 @@ pub fn save_current(shared: &Shared) {
             state.compacted_context.clone(),
             state.compacted_until,
             state.usage.clone(),
+            state.file_changes.clone(),
+            state.change_counter,
         )
     };
     if history.is_empty() && active.is_none() {
@@ -334,6 +357,8 @@ pub fn save_current(shared: &Shared) {
         session.compacted_context = compacted_context;
         session.compacted_until = compacted_until;
         session.usage = usage;
+        session.file_changes = file_changes;
+        session.change_counter = change_counter;
     } else {
         saved.sessions.push(SavedSession {
             id: id.clone(),
@@ -343,6 +368,8 @@ pub fn save_current(shared: &Shared) {
             compacted_context,
             compacted_until,
             usage,
+            file_changes,
+            change_counter,
         });
     }
     write_file(workspace.as_deref(), &saved);

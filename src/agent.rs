@@ -271,6 +271,7 @@ fn run_agent_loop(
                         summary: result.summary,
                         diff: result.diff,
                         output: result.output,
+                        language: result.language,
                     },
                     Err(error) => {
                         if cancel.is_cancelled() || error == "cancelled" {
@@ -284,6 +285,7 @@ fn run_agent_loop(
                             summary: format!("error: {}", clip_chars(&error, 160)),
                             diff: None,
                             output: None,
+                            language: None,
                         }
                     }
                 };
@@ -355,9 +357,13 @@ fn handle_tool_call(
                 return tools::apply_mutation(mutation, cancel);
             }
             let old_new = match &mutation {
-                Mutation::Write { rel, old, new, .. } => {
-                    Some((rel.clone(), old.clone(), new.clone()))
-                }
+                Mutation::Write {
+                    path,
+                    rel,
+                    old,
+                    new,
+                    ..
+                } => Some((path.clone(), rel.clone(), old.clone(), new.clone())),
                 _ => None,
             };
             let auto_approve = {
@@ -421,6 +427,7 @@ fn handle_tool_call(
                         summary: "permission denied".to_string(),
                         diff: None,
                         output: None,
+                        language: None,
                     });
                 }
             }
@@ -428,19 +435,28 @@ fn handle_tool_call(
                 return Err("cancelled".to_string());
             }
             let result = tools::apply_mutation(mutation, cancel)?;
-            if let Some((rel, old, new)) = old_new {
+            if let Some((path, rel, old, new)) = old_new {
+                let change = {
+                    let mut state = shared
+                        .lock()
+                        .map_err(|_| "state lock poisoned".to_string())?;
+                    state.change_counter += 1;
+                    let id = format!("change-{}", state.change_counter);
+                    let change =
+                        crate::changes::build_change(id, path, rel, old.clone(), new.clone());
+                    state.file_changes.push(change.clone());
+                    if state.file_changes.len() > 30 {
+                        let drop = state.file_changes.len() - 30;
+                        state.file_changes.drain(0..drop);
+                    }
+                    change
+                };
                 if old.len() + new.len() <= 2 * 1024 * 1024 {
-                    let diff_id = {
-                        let mut state = shared
-                            .lock()
-                            .map_err(|_| "state lock poisoned".to_string())?;
-                        state.diff_counter += 1;
-                        format!("winc-agent-diff-{}", state.diff_counter)
-                    };
+                    let diff_id = format!("review-{}", change.id);
                     outbox.request(
                         "winc/showDiff",
                         json!({
-                            "title": format!("Agent edit · {rel}"),
+                            "title": format!("Review · {}", change.rel),
                             "id": diff_id,
                             "left": { "title": "Before", "text": old },
                             "right": { "title": "After", "text": new }

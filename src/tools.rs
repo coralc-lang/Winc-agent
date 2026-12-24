@@ -15,6 +15,82 @@ pub struct ToolResult {
     pub summary: String,
     pub diff: Option<String>,
     pub output: Option<String>,
+    pub language: Option<String>,
+}
+
+pub fn language_for_path(path: &str) -> Option<String> {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    if name.eq_ignore_ascii_case("dockerfile") {
+        return Some("dockerfile".to_string());
+    }
+    if name.eq_ignore_ascii_case("makefile") {
+        return Some("makefile".to_string());
+    }
+    let ext = name.rsplit_once('.')?.1.to_ascii_lowercase();
+    let language = match ext.as_str() {
+        "rs" => "rust",
+        "c" | "h" => "c",
+        "cc" | "cpp" | "cxx" | "hpp" | "hh" => "cpp",
+        "cs" => "csharp",
+        "go" => "go",
+        "py" | "pyi" => "python",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "jsx",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "tsx",
+        "sh" | "bash" | "zsh" => "shell",
+        "fish" => "fish",
+        "java" => "java",
+        "kt" | "kts" => "kotlin",
+        "scala" => "scala",
+        "swift" => "swift",
+        "rb" => "ruby",
+        "php" => "php",
+        "lua" => "lua",
+        "pl" | "pm" => "perl",
+        "r" => "r",
+        "jl" => "julia",
+        "ex" | "exs" => "elixir",
+        "erl" | "hrl" => "erlang",
+        "hs" => "haskell",
+        "ml" | "mli" => "ocaml",
+        "clj" | "cljs" | "cljc" => "clojure",
+        "dart" => "dart",
+        "zig" => "zig",
+        "nim" => "nim",
+        "v" => "v",
+        "d" => "d",
+        "html" | "htm" => "html",
+        "css" => "css",
+        "scss" => "scss",
+        "less" => "less",
+        "json" | "jsonc" => "json",
+        "yaml" | "yml" => "yaml",
+        "toml" => "toml",
+        "xml" | "svg" => "xml",
+        "md" | "markdown" => "markdown",
+        "sql" => "sql",
+        "graphql" | "gql" => "graphql",
+        "proto" => "protobuf",
+        "vue" => "vue",
+        "svelte" => "svelte",
+        "astro" => "astro",
+        "tf" | "tfvars" => "hcl",
+        "nix" => "nix",
+        "cmake" => "cmake",
+        "diff" | "patch" => "diff",
+        "tex" => "latex",
+        "crl" | "coral" => "coral",
+        "asm" | "s" => "assembly",
+        "ps1" => "powershell",
+        "bat" | "cmd" => "batch",
+        "ini" | "cfg" | "conf" => "ini",
+        "env" => "dotenv",
+        "csv" => "csv",
+        "log" => "log",
+        _ => return None,
+    };
+    Some(language.to_string())
 }
 
 pub enum Mutation {
@@ -289,6 +365,7 @@ fn read_file(args: &Value, workspace: Option<&Path>) -> Result<ToolResult, Strin
         summary: format!("read {rel} (lines {start}-{actual_end} of {total})"),
         diff: None,
         output: None,
+        language: language_for_path(&rel),
     })
 }
 
@@ -324,6 +401,7 @@ fn list_files(args: &Value, workspace: Option<&Path>) -> Result<ToolResult, Stri
         summary: format!("list {rel} ({count} entries)"),
         diff: None,
         output: None,
+        language: None,
     })
 }
 
@@ -353,6 +431,7 @@ fn search_text(args: &Value, workspace: Option<&Path>) -> Result<ToolResult, Str
         ),
         diff: None,
         output: None,
+        language: None,
     })
 }
 
@@ -518,6 +597,7 @@ pub fn apply_mutation(mutation: Mutation, cancel: &CancelToken) -> Result<ToolRe
             summary,
             diff: None,
             output: None,
+            language: None,
         }),
         Mutation::Write {
             path,
@@ -540,6 +620,7 @@ pub fn apply_mutation(mutation: Mutation, cancel: &CancelToken) -> Result<ToolRe
                 summary,
                 diff: Some(diff),
                 output: None,
+                language: language_for_path(&rel),
             })
         }
         Mutation::Command {
@@ -600,6 +681,7 @@ pub fn apply_mutation(mutation: Mutation, cancel: &CancelToken) -> Result<ToolRe
                 } else {
                     Some(ui_output)
                 },
+                language: None,
             })
         }
     }
