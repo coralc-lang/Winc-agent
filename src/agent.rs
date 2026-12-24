@@ -440,10 +440,19 @@ fn handle_tool_call(
                     let mut state = shared
                         .lock()
                         .map_err(|_| "state lock poisoned".to_string())?;
-                    state.change_counter += 1;
-                    let id = format!("change-{}", state.change_counter);
-                    let change =
-                        crate::changes::build_change(id, path, rel, old.clone(), new.clone());
+                    let existing = state
+                        .file_changes
+                        .iter()
+                        .position(|change| change.path == path)
+                        .map(|index| state.file_changes.remove(index));
+                    let (id, base_old) = match existing {
+                        Some(change) => (change.id, change.old),
+                        None => {
+                            state.change_counter += 1;
+                            (format!("change-{}", state.change_counter), old)
+                        }
+                    };
+                    let change = crate::changes::build_change(id, path, rel, base_old, new);
                     state.file_changes.push(change.clone());
                     if state.file_changes.len() > 30 {
                         let drop = state.file_changes.len() - 30;
@@ -451,18 +460,7 @@ fn handle_tool_call(
                     }
                     change
                 };
-                if old.len() + new.len() <= 2 * 1024 * 1024 {
-                    let diff_id = format!("review-{}", change.id);
-                    outbox.request(
-                        "winc/showDiff",
-                        json!({
-                            "title": format!("Review · {}", change.rel),
-                            "id": diff_id,
-                            "left": { "title": format!("Before · {}", change.rel), "text": old },
-                            "right": { "title": format!("After · {}", change.rel), "text": new }
-                        }),
-                    );
-                }
+                crate::changes::open_change(shared, outbox, &change.id);
             }
             Ok(result)
         }

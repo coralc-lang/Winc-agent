@@ -486,14 +486,6 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
         "gap": 8,
         "children": [
             {
-                "type": "text",
-                "muted": true,
-                "spans": [
-                    { "text": "Tip: ", "bold": true },
-                    { "text": "Use / for commands, /compact to summarize, /model to switch models." }
-                ]
-            },
-            {
                 "type": "input",
                 "id": "prompt",
                 "multiline": true,
