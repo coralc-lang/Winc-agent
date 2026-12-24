@@ -384,7 +384,7 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
     }
     match id {
         "send" => agent::submit_prompt(shared, outbox, None),
-        "new_chat" | "new_chat_list" => {
+        "new_chat" | "new_chat_list" | "new_chat_composer" => {
             {
                 let Ok(mut state) = shared.lock() else { return };
                 if state.busy {

@@ -386,23 +386,43 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
     };
     nodes.push(json!({
         "type": "box",
-        "direction": "row",
+        "style": "card",
         "gap": 8,
         "children": [
             {
-                "type": "box",
-                "children": [
-                    {
-                        "type": "input",
-                        "id": "prompt",
-                        "multiline": true,
-                        "submit": "enter",
-                        "placeholder": "Message Agent…",
-                        "tooltip": "Enter sends · Shift+Enter newline"
-                    }
+                "type": "text",
+                "muted": true,
+                "spans": [
+                    { "text": "Tip: ", "bold": true },
+                    { "text": "Use / for commands, /compact to summarize, /model to switch models." }
                 ]
             },
-            right_button
+            {
+                "type": "input",
+                "id": "prompt",
+                "multiline": true,
+                "submit": "enter",
+                "placeholder": "Describe what to build…",
+                "tooltip": "Enter sends · Shift+Enter newline"
+            },
+            {
+                "type": "box",
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "button",
+                        "id": "new_chat_composer",
+                        "text": "New chat",
+                        "tooltip": "New chat",
+                        "icon": "winc:add",
+                        "compact": true,
+                        "disabled": busy
+                    },
+                    { "type": "box", "children": [] },
+                    right_button
+                ]
+            }
         ]
     }));
     let workspace_name = state
