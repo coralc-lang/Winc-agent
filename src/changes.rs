@@ -164,6 +164,18 @@ fn write_change(change: &FileChange) -> Result<(), String> {
         .map_err(|e| format!("cannot write {}: {e}", change.rel))
 }
 
+pub fn stats(change: &FileChange) -> (usize, usize) {
+    let mut added = 0usize;
+    let mut removed = 0usize;
+    for hunk in &change.hunks {
+        if hunk.accepted {
+            added += hunk.new_lines.len();
+            removed += hunk.old_len;
+        }
+    }
+    (added, removed)
+}
+
 fn open_diff(change: &FileChange, outbox: &Outbox) {
     let current = rebuild_text(change);
     if change.old.len() + current.len() <= 2 * 1024 * 1024 {
@@ -172,10 +184,24 @@ fn open_diff(change: &FileChange, outbox: &Outbox) {
             json!({
                 "title": format!("Review · {}", change.rel),
                 "id": format!("review-{}", change.id),
-                "left": { "title": "Before", "text": change.old },
-                "right": { "title": "Current", "text": current }
+                "left": { "title": format!("Before · {}", change.rel), "text": change.old },
+                "right": { "title": format!("Current · {}", change.rel), "text": current }
             }),
         );
+    }
+}
+
+pub fn open_change(shared: &Shared, outbox: &Outbox, change_id: &str) {
+    let change = {
+        let Ok(state) = shared.lock() else { return };
+        state
+            .file_changes
+            .iter()
+            .find(|change| change.id == change_id)
+            .cloned()
+    };
+    if let Some(change) = change {
+        open_diff(&change, outbox);
     }
 }
 
@@ -226,4 +252,28 @@ pub fn set_all(shared: &Shared, outbox: &Outbox, change_id: &str, accepted: bool
         }
         ui::render(shared, outbox);
     }
+}
+
+pub fn set_everything(shared: &Shared, outbox: &Outbox, accepted: bool) {
+    let changed: Vec<FileChange> = {
+        let Ok(mut state) = shared.lock() else { return };
+        for change in &mut state.file_changes {
+            for hunk in &mut change.hunks {
+                hunk.accepted = accepted;
+            }
+        }
+        state.file_changes.clone()
+    };
+    for change in &changed {
+        let _ = write_change(change);
+        open_diff(change, outbox);
+    }
+    if let Ok(mut state) = shared.lock() {
+        state.chat_status = if accepted {
+            "All file changes kept.".to_string()
+        } else {
+            "All file changes undone.".to_string()
+        };
+    }
+    ui::render(shared, outbox);
 }

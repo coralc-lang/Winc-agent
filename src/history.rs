@@ -261,6 +261,7 @@ pub fn load_into_state(state: &mut AppState) {
     state.last_context_tokens = 0;
     state.file_changes.clear();
     state.change_counter = 0;
+    state.expanded_change = None;
     state.sessions = list_sessions(state.workspace.as_deref());
 }
 
@@ -285,6 +286,7 @@ pub fn start_new(shared: &Shared) {
         state.last_context_tokens = 0;
         state.file_changes.clear();
         state.change_counter = 0;
+        state.expanded_change = None;
         state.pending = None;
         state.near_end = true;
     }
@@ -311,6 +313,7 @@ pub fn select_session(shared: &Shared, id: Option<&str>) {
         state.last_context_tokens = 0;
         state.file_changes = session.file_changes;
         state.change_counter = session.change_counter;
+        state.expanded_change = None;
         state.pending = None;
         state.chat_status.clear();
         state.near_end = true;

@@ -284,6 +284,30 @@ fn apply_custom_url(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
 }
 
 fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
+    if id == "change_keep_all" {
+        changes::set_everything(shared, outbox, true);
+        return;
+    }
+    if id == "change_undo_all" {
+        changes::set_everything(shared, outbox, false);
+        return;
+    }
+    if let Some(change_id) = id.strip_prefix("change_expand_") {
+        {
+            let Ok(mut state) = shared.lock() else { return };
+            if state.expanded_change.as_deref() == Some(change_id) {
+                state.expanded_change = None;
+            } else {
+                state.expanded_change = Some(change_id.to_string());
+            }
+        }
+        ui::render(shared, outbox);
+        return;
+    }
+    if let Some(change_id) = id.strip_prefix("open_change_diff_") {
+        changes::open_change(shared, outbox, change_id);
+        return;
+    }
     if let Some(rest) = id.strip_prefix("change_accept_all_") {
         changes::set_all(shared, outbox, rest, true);
         return;

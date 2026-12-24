@@ -458,8 +458,8 @@ fn handle_tool_call(
                         json!({
                             "title": format!("Review · {}", change.rel),
                             "id": diff_id,
-                            "left": { "title": "Before", "text": old },
-                            "right": { "title": "After", "text": new }
+                            "left": { "title": format!("Before · {}", change.rel), "text": old },
+                            "right": { "title": format!("After · {}", change.rel), "text": new }
                         }),
                     );
                 }

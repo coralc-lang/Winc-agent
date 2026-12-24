@@ -257,18 +257,12 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 language,
                 ..
             } => {
-                if let Some(diff) = diff {
-                    if !diff.trim().is_empty() {
-                        messages.push(json!({
-                            "type": "box",
-                            "style": "card",
-                            "gap": 6,
-                            "children": [
-                                { "type": "text", "muted": true, "text": clip_chars(summary, 300) },
-                                { "type": "markdown", "source": fence("diff", diff, 18_000) }
-                            ]
-                        }));
-                    }
+                if let Some(_diff) = diff {
+                    messages.push(json!({
+                        "type": "text",
+                        "muted": true,
+                        "text": clip_chars(summary, 300)
+                    }));
                 } else if let Some(lang) = language {
                     messages.push(json!({
                         "type": "box",
@@ -350,79 +344,90 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             "text": clip_chars(&state.chat_status, 500)
         }));
     }
-    let changes_start = state.file_changes.len().saturating_sub(8);
-    for change in &state.file_changes[changes_start..] {
-        let accepted = change.hunks.iter().filter(|hunk| hunk.accepted).count();
-        let total = change.hunks.len();
-        let mut card: Vec<Value> = vec![
-            json!({
-                "type": "text",
-                "spans": [
-                    { "text": format!("Changes · {}", change.rel), "bold": true },
-                    { "text": format!("   {accepted}/{total} hunks applied"), "dim": true }
-                ]
-            }),
-            json!({
+    if !state.file_changes.is_empty() {
+        let files = state.file_changes.len();
+        let mut total_added = 0usize;
+        let mut total_removed = 0usize;
+        let mut all_accepted = true;
+        let mut all_rejected = true;
+        for change in &state.file_changes {
+            let (added, removed) = crate::changes::stats(change);
+            total_added += added;
+            total_removed += removed;
+            all_accepted &= change.hunks.iter().all(|hunk| hunk.accepted);
+            all_rejected &= change.hunks.iter().all(|hunk| !hunk.accepted);
+        }
+        let mut card: Vec<Value> = vec![json!({
+            "type": "box",
+            "direction": "row",
+            "gap": 8,
+            "children": [
+                {
+                    "type": "text",
+                    "spans": [
+                        { "text": format!("{files} file{} changed", if files == 1 { "" } else { "s" }), "bold": true },
+                        { "text": format!("   +{total_added} -{total_removed}"), "dim": true }
+                    ]
+                },
+                {
+                    "type": "button",
+                    "id": "change_keep_all",
+                    "text": "Keep",
+                    "primary": true,
+                    "disabled": busy || all_accepted
+                },
+                {
+                    "type": "button",
+                    "id": "change_undo_all",
+                    "text": "Undo",
+                    "disabled": busy || all_rejected
+                }
+            ]
+        })];
+        for change in &state.file_changes {
+            let (added, removed) = crate::changes::stats(change);
+            let all_accepted = change.hunks.iter().all(|hunk| hunk.accepted);
+            let all_rejected = change.hunks.iter().all(|hunk| !hunk.accepted);
+            card.push(json!({
                 "type": "box",
                 "direction": "row",
-                "gap": 8,
+                "gap": 6,
                 "children": [
+                    {
+                        "type": "box",
+                        "direction": "row",
+                        "click": true,
+                        "id": format!("open_change_diff_{}", change.id),
+                        "gap": 8,
+                        "children": [
+                            {
+                                "type": "text",
+                                "spans": [
+                                    { "text": format!("• {}", change.rel), "bold": !all_rejected, "dim": all_rejected },
+                                    { "text": format!("  +{added} -{removed}"), "dim": true }
+                                ]
+                            }
+                        ]
+                    },
                     {
                         "type": "button",
                         "id": format!("change_accept_all_{}", change.id),
-                        "text": "Accept all",
-                        "disabled": busy || accepted == total
+                        "text": "Keep this file",
+                        "tooltip": "Keep this file",
+                        "icon": "winc:check",
+                        "compact": true,
+                        "disabled": busy || all_accepted
                     },
                     {
                         "type": "button",
                         "id": format!("change_reject_all_{}", change.id),
-                        "text": "Reject all",
-                        "disabled": busy || accepted == 0
+                        "text": "Undo this file",
+                        "tooltip": "Undo this file",
+                        "icon": "winc:restart",
+                        "compact": true,
+                        "disabled": busy || all_rejected
                     }
                 ]
-            }),
-        ];
-        for (index, hunk) in change.hunks.iter().enumerate().take(24) {
-            card.push(json!({
-                "type": "text",
-                "muted": true,
-                "text": format!(
-                    "Hunk {} · {}",
-                    index + 1,
-                    if hunk.accepted { "applied" } else { "rejected" }
-                )
-            }));
-            card.push(json!({
-                "type": "markdown",
-                "source": fence("diff", &crate::changes::hunk_diff(change, index), 10_000)
-            }));
-            if hunk.accepted {
-                card.push(json!({
-                    "type": "button",
-                    "id": format!("change_reject_{}_{}", change.id, index),
-                    "text": "Reject hunk",
-                    "icon": "winc:delete",
-                    "compact": true,
-                    "tooltip": "Reject this hunk and restore the original lines",
-                    "disabled": busy
-                }));
-            } else {
-                card.push(json!({
-                    "type": "button",
-                    "id": format!("change_accept_{}_{}", change.id, index),
-                    "text": "Accept hunk",
-                    "icon": "winc:check",
-                    "compact": true,
-                    "tooltip": "Apply this hunk again",
-                    "disabled": busy
-                }));
-            }
-        }
-        if change.hunks.len() > 24 {
-            card.push(json!({
-                "type": "text",
-                "muted": true,
-                "text": format!("… and {} more hunks", change.hunks.len() - 24)
             }));
         }
         messages.push(json!({

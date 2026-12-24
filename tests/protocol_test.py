@@ -258,8 +258,8 @@ def main():
         final = frames.wait_render(lambda p: p.get("page") == "agent" and "Done " in json.dumps(p) and "writing `hello.txt`" in json.dumps(p) and node_by_id({"params": p}, "send") is not None)
         assert node_by_id(final, "send") is not None
         assert "wrote hello.txt" in json.dumps(final)
-        assert "--- a/hello.txt" in json.dumps(final)
-        assert "+hello world" in json.dumps(final)
+        assert "1 file changed" in json.dumps(final)
+        assert "hello.txt" in json.dumps(final)
         assert node_by_id(final, "open_settings") is not None
         assert "20 in / 4 out" in json.dumps(final)
         assert any(r.get("method") == "winc/reveal" and r.get("params", {}).get("id") == "scroll_end" for r in frames.requests)
@@ -273,22 +273,20 @@ def main():
         reject_id = next(
             n["id"]
             for n in walk_nodes(final["params"]["nodes"])
-            if str(n.get("id", "")).startswith("change_reject_")
-            and not str(n.get("id", "")).startswith("change_reject_all_")
+            if str(n.get("id", "")).startswith("change_reject_all_")
         )
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": reject_id})
-        rejected = frames.wait_render(lambda p: p.get("page") == "agent" and "rejected" in json.dumps(p))
+        rejected = frames.wait_render(lambda p: p.get("page") == "agent" and "+0 -0" in json.dumps(p))
         assert rejected
         with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
             assert f.read() == ""
         accept_id = next(
             n["id"]
             for n in walk_nodes(rejected["params"]["nodes"])
-            if str(n.get("id", "")).startswith("change_accept_")
-            and not str(n.get("id", "")).startswith("change_accept_all_")
+            if str(n.get("id", "")).startswith("change_accept_all_")
         )
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": accept_id})
-        accepted = frames.wait_render(lambda p: p.get("page") == "agent" and "hunks applied" in json.dumps(p) and "rejected" not in json.dumps(p))
+        accepted = frames.wait_render(lambda p: p.get("page") == "agent" and "+1 -0" in json.dumps(p))
         assert accepted
         with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
             assert f.read() == "hello world\n"
