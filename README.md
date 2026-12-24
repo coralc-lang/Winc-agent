@@ -5,7 +5,7 @@ Winc Agent is a native AI coding-agent plugin for [Winc](https://winc.si). It ru
 ## Features
 
 - **Native Agent panel** in Winc with chat history, streaming responses, editable composer while the agent works, and auto-scroll that respects manual scrolling.
-- **Multiple saved chats**: create, switch, and delete conversations from the chat selector; optional per-workspace `.wincagent/history.json` storage for Git-tracked history.
+- **Multiple saved chats**: create, switch, and delete conversations from the top-bar chat list; optional per-workspace `.wincagent/history.json` storage for Git-tracked history.
 - **Many providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, Groq, Mistral, xAI, Together AI, Fireworks AI, Z.ai (GLM API and Coding Plan), Ollama, LM Studio, and a generic custom OpenAI-compatible endpoint.
 - **Custom providers**: add named OpenAI-compatible, Anthropic, or Gemini endpoints from Settings, including local models; optional default model fallback when `/models` is unavailable.
 - **Live model lists**: selecting a provider loads models from its API. Keys are user supplied and stored separately from Winc's config.

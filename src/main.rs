@@ -295,6 +295,48 @@ fn apply_custom_url(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
 }
 
 fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
+    if let Some(index) = id.strip_prefix("session_open_") {
+        if let Ok(index) = index.parse::<usize>() {
+            let (busy, id) = {
+                let Ok(state) = shared.lock() else { return };
+                (
+                    state.busy,
+                    state.sessions.get(index).map(|session| session.id.clone()),
+                )
+            };
+            if busy {
+                return;
+            }
+            if let Some(id) = id {
+                history::select_session(shared, Some(&id));
+                if let Ok(mut state) = shared.lock() {
+                    state.sessions_open = false;
+                }
+                ui::render(shared, outbox);
+                ui::focus_prompt(shared, outbox);
+            }
+        }
+        return;
+    }
+    if let Some(index) = id.strip_prefix("session_delete_") {
+        if let Ok(index) = index.parse::<usize>() {
+            let (busy, id) = {
+                let Ok(state) = shared.lock() else { return };
+                (
+                    state.busy,
+                    state.sessions.get(index).map(|session| session.id.clone()),
+                )
+            };
+            if busy {
+                return;
+            }
+            if let Some(id) = id {
+                history::delete_session(shared, Some(&id));
+                ui::render(shared, outbox);
+            }
+        }
+        return;
+    }
     if let Some(index) = id.strip_prefix("remove_provider_") {
         if let Ok(index) = index.parse::<usize>() {
             let (removed_current, removed_id, config) = {
@@ -342,7 +384,7 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
     }
     match id {
         "send" => agent::submit_prompt(shared, outbox, None),
-        "new_chat" => {
+        "new_chat" | "new_chat_list" => {
             {
                 let Ok(mut state) = shared.lock() else { return };
                 if state.busy {
@@ -350,10 +392,29 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
                 }
                 state.chat_status.clear();
                 state.near_end = true;
+                state.sessions_open = false;
             }
             history::start_new(shared);
             ui::render(shared, outbox);
             ui::focus_prompt(shared, outbox);
+        }
+        "toggle_sessions" => {
+            {
+                let Ok(mut state) = shared.lock() else { return };
+                if state.busy {
+                    return;
+                }
+                state.sessions_open = !state.sessions_open;
+                state.sessions = history::list_sessions(state.workspace.as_deref());
+            }
+            ui::render(shared, outbox);
+        }
+        "close_sessions" => {
+            {
+                let Ok(mut state) = shared.lock() else { return };
+                state.sessions_open = false;
+            }
+            ui::render(shared, outbox);
         }
         "open_history" => {
             history::save_current(shared);

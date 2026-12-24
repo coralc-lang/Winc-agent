@@ -236,7 +236,7 @@ def main():
         assert node_by_id(first, "provider") is None
         assert node_by_id(first, "api_key") is None
         assert node_by_id(first, "prompt")["multiline"] is True
-        assert node_by_id(first, "session")["options"][0] == "New chat"
+        assert node_by_id(first, "toggle_sessions") is not None
         assert "Agent" in json.dumps(first) and "Custom (OpenAI-compatible)" in json.dumps(first) and "mock-model" in json.dumps(first)
 
         frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/"})
@@ -354,8 +354,16 @@ def main():
         assert saved.get("sessions") and len(saved["sessions"]) >= 2, "expected multiple saved sessions"
         assert "History file" not in json.dumps(auto_final)
         # Switch to the previously saved read-chat session.
-        assert len(node_by_id(auto_final, "session")["options"]) >= 2
-        frames.notify("winc/change", {"page": "agent", "tab": 7, "id": "session", "property": "value", "value": 1})
+        assert node_by_id(auto_final, "toggle_sessions") is not None
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": "toggle_sessions"})
+        drawer = frames.wait_render(lambda p: p.get("page") == "agent" and len([n for n in walk_nodes(p.get("nodes", [])) if str(n.get("id", "")).startswith("session_open_")]) >= 2)
+        assert drawer
+        target = next(
+            n["id"]
+            for n in walk_nodes(drawer["params"]["nodes"])
+            if str(n.get("id", "")).startswith("session_open_") and "read hello" in str(n.get("text", ""))
+        )
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": target})
         switched = frames.wait_render(lambda p: p.get("page") == "agent" and "Read complete." in json.dumps(p))
         assert switched
         frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/compact"})

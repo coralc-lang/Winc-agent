@@ -46,6 +46,18 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
     if state.config.yolo {
         effort_label.push_str(" · YOLO");
     }
+    let active_title = state
+        .session_id
+        .as_ref()
+        .and_then(|id| {
+            state
+                .sessions
+                .iter()
+                .find(|session| &session.id == id)
+                .map(|session| session.title.clone())
+        })
+        .unwrap_or_else(|| "New chat".to_string());
+
     nodes.push(json!({
         "type": "box",
         "direction": "row",
@@ -53,10 +65,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
         "children": [
             {
                 "type": "text",
-                "spans": [
-                    { "text": "Agent", "bold": true },
-                    { "text": format!("   {provider_name} · {model_label}{effort_label}"), "dim": true }
-                ]
+                "spans": [{ "text": "CHAT", "bold": true }]
             },
             {
                 "type": "button",
@@ -64,6 +73,15 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 "text": "New chat",
                 "tooltip": "New chat",
                 "icon": "winc:add",
+                "compact": true,
+                "disabled": busy
+            },
+            {
+                "type": "button",
+                "id": "toggle_sessions",
+                "text": "Chats",
+                "tooltip": "Saved chats",
+                "icon": "winc:history",
                 "compact": true,
                 "disabled": busy
             },
@@ -78,36 +96,17 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             }
         ]
     }));
-
-    let mut session_options: Vec<String> = vec!["New chat".to_string()];
-    for session in &state.sessions {
-        let title = if session.title.trim().is_empty() {
-            "Saved chat"
-        } else {
-            session.title.trim()
-        };
-        session_options.push(clip_chars(title, 42).replace('\n', " "));
-    }
-    let session_value = state
-        .session_id
-        .as_ref()
-        .and_then(|id| state.sessions.iter().position(|session| &session.id == id))
-        .map(|index| index + 1)
-        .unwrap_or(0);
     nodes.push(json!({
         "type": "box",
         "direction": "row",
         "gap": 8,
         "children": [
             {
-                "type": "select",
-                "id": "session",
-                "kind": "dropdown",
-                "compact": true,
-                "tooltip": "Saved chats",
-                "disabled": busy,
-                "options": session_options,
-                "value": session_value
+                "type": "text",
+                "spans": [
+                    { "text": active_title, "bold": true },
+                    { "text": format!("   {provider_name} · {model_label}{effort_label}"), "dim": true }
+                ]
             },
             {
                 "type": "button",
@@ -122,6 +121,71 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
     }));
 
     let mut messages: Vec<Value> = Vec::new();
+    if state.sessions_open {
+        let mut items: Vec<Value> = vec![
+            json!({ "type": "text", "spans": [{ "text": "CHATS", "bold": true }] }),
+            json!({
+                "type": "button",
+                "id": "new_chat_list",
+                "text": "New chat",
+                "icon": "winc:add",
+                "compact": true,
+                "tooltip": "New chat",
+                "disabled": busy
+            }),
+        ];
+        if state.sessions.is_empty() {
+            items.push(json!({ "type": "text", "muted": true, "text": "No saved chats yet." }));
+        } else {
+            for (index, session) in state.sessions.iter().enumerate() {
+                let active = state
+                    .session_id
+                    .as_ref()
+                    .is_some_and(|id| id == &session.id);
+                items.push(json!({
+                    "type": "box",
+                    "direction": "row",
+                    "gap": 6,
+                    "children": [
+                        {
+                            "type": "button",
+                            "id": format!("session_open_{index}"),
+                            "text": format!(
+                                "{}{} · {} msgs",
+                                if active { "• " } else { "" },
+                                clip_chars(session.title.trim(), 42),
+                                session.message_count
+                            ),
+                            "tooltip": session.title,
+                            "disabled": busy
+                        },
+                        {
+                            "type": "button",
+                            "id": format!("session_delete_{index}"),
+                            "text": "Delete",
+                            "tooltip": "Delete chat",
+                            "icon": "winc:delete",
+                            "compact": true,
+                            "disabled": busy
+                        }
+                    ]
+                }));
+            }
+        }
+        items.push(json!({
+            "type": "button",
+            "id": "close_sessions",
+            "text": "Close",
+            "compact": true,
+            "tooltip": "Close chats list"
+        }));
+        messages.push(json!({
+            "type": "box",
+            "style": "card",
+            "gap": 6,
+            "children": items
+        }));
+    }
     if state.models.is_empty() {
         messages.push(json!({
             "type": "text",
@@ -146,11 +210,19 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 }
                 messages.push(json!({
                     "type": "box",
-                    "style": "card",
+                    "direction": "row",
+                    "gap": 0,
                     "children": [
+                        { "type": "box", "children": [] },
                         {
-                            "type": "markdown",
-                            "source": clip_chars(content, 12_000)
+                            "type": "box",
+                            "style": "card",
+                            "children": [
+                                {
+                                    "type": "markdown",
+                                    "source": clip_chars(content, 12_000)
+                                }
+                            ]
                         }
                     ]
                 }));
