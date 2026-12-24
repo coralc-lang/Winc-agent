@@ -277,3 +277,20 @@ pub fn set_everything(shared: &Shared, outbox: &Outbox, accepted: bool) {
     }
     ui::render(shared, outbox);
 }
+
+pub fn collapse(changes: &mut Vec<FileChange>) {
+    use std::collections::HashMap;
+    let mut result: Vec<FileChange> = Vec::new();
+    let mut index_by_path: HashMap<std::path::PathBuf, usize> = HashMap::new();
+    for change in changes.drain(..) {
+        if let Some(&index) = index_by_path.get(&change.path) {
+            let old = result[index].old.clone();
+            let current = rebuild_text(&change);
+            result[index] = build_change(change.id, change.path, change.rel, old, current);
+        } else {
+            index_by_path.insert(change.path.clone(), result.len());
+            result.push(change);
+        }
+    }
+    *changes = result;
+}

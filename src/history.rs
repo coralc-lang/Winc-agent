@@ -262,6 +262,7 @@ pub fn load_into_state(state: &mut AppState) {
     state.file_changes.clear();
     state.change_counter = 0;
     state.expanded_change = None;
+    crate::changes::collapse(&mut state.file_changes);
     state.sessions = list_sessions(state.workspace.as_deref());
 }
 
@@ -314,6 +315,7 @@ pub fn select_session(shared: &Shared, id: Option<&str>) {
         state.file_changes = session.file_changes;
         state.change_counter = session.change_counter;
         state.expanded_change = None;
+        crate::changes::collapse(&mut state.file_changes);
         state.pending = None;
         state.chat_status.clear();
         state.near_end = true;
@@ -340,7 +342,11 @@ pub fn save_current(shared: &Shared) {
             state.compacted_context.clone(),
             state.compacted_until,
             state.usage.clone(),
-            state.file_changes.clone(),
+            {
+                let mut changes = state.file_changes.clone();
+                crate::changes::collapse(&mut changes);
+                changes
+            },
             state.change_counter,
         )
     };
