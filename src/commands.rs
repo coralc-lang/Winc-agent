@@ -114,6 +114,14 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
             compact::start(shared, outbox, true, args);
         }
         "new" | "clear" | "reset" => {
+            if shared.lock().map(|state| state.busy).unwrap_or(false) {
+                reply(
+                    shared,
+                    outbox,
+                    "Stop the current agent work before starting a new chat.",
+                );
+                return true;
+            }
             clear_prompt(shared, outbox);
             history::start_new(shared);
             if let Ok(mut state) = shared.lock() {
@@ -326,6 +334,7 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
                 state.config.auto_approve_edits = mode == 1;
                 state.config.auto_approve_commands = mode == 2;
                 state.config.yolo = mode == 3;
+                state.auto_allow_pending();
                 state.config.clone()
             };
             config.save();
@@ -344,6 +353,7 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
                 state.config.yolo = true;
                 state.config.auto_approve_edits = false;
                 state.config.auto_approve_commands = false;
+                state.auto_allow_pending();
                 state.config.clone()
             };
             config.save();
@@ -395,6 +405,14 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
             }
         }
         "session" => {
+            if shared.lock().map(|state| state.busy).unwrap_or(false) {
+                reply(
+                    shared,
+                    outbox,
+                    "Stop the current agent work before switching chats.",
+                );
+                return true;
+            }
             let sessions = {
                 let Ok(state) = shared.lock() else {
                     return true;
@@ -435,6 +453,14 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
             ui::focus_prompt(shared, outbox);
         }
         "delete" | "del" => {
+            if shared.lock().map(|state| state.busy).unwrap_or(false) {
+                reply(
+                    shared,
+                    outbox,
+                    "Stop the current agent work before deleting chats.",
+                );
+                return true;
+            }
             let sessions = {
                 let Ok(state) = shared.lock() else {
                     return true;

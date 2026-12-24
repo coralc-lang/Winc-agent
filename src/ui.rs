@@ -82,8 +82,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 "text": "Chats",
                 "tooltip": "Saved chats",
                 "icon": "winc:history",
-                "compact": true,
-                "disabled": busy
+                "compact": true
             },
             {
                 "type": "button",
@@ -91,8 +90,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 "text": "Settings",
                 "tooltip": "Agent Settings",
                 "icon": "winc:configure",
-                "compact": true,
-                "disabled": busy
+                "compact": true
             }
         ]
     }));
@@ -454,7 +452,6 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 "id": "permission_mode",
                 "kind": "dropdown",
                 "compact": true,
-                "disabled": busy,
                 "options": [
                     "Default permissions",
                     "Auto-approve edits",
@@ -470,7 +467,6 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
 
 fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
     let mut nodes: Vec<Value> = Vec::new();
-    let busy = state.busy;
     let def = state.provider();
     let providers = crate::config::providers(&state.config);
     let provider_options: Vec<String> = providers.iter().map(|p| p.name.clone()).collect();
@@ -479,7 +475,7 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
     } else {
         state.models.clone()
     };
-    let model_disabled = busy || state.models.is_empty();
+    let model_disabled = state.models.is_empty();
 
     nodes.push(json!({
         "type": "text",
@@ -514,7 +510,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "provider",
             "kind": "dropdown",
             "compact": true,
-            "disabled": busy,
             "options": provider_options,
             "value": state.provider_index()
         }),
@@ -534,7 +529,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "thinking",
             "kind": "dropdown",
             "compact": true,
-            "disabled": busy,
             "options": ["Default", "Low", "Medium", "High"],
             "value": state.thinking_index()
         }),
@@ -544,19 +538,16 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "api_key",
             "kind": "password",
             "placeholder": if def.needs_key { "Paste API key, then press Enter" } else { "Optional for this provider" },
-            "disabled": busy
         }),
         json!({
             "type": "button",
             "id": "save_key",
             "text": "Save key",
-            "disabled": busy
         }),
         json!({
             "type": "button",
             "id": "refresh_models",
             "text": "Load models",
-            "disabled": busy
         }),
     ];
     if def.id == "custom" {
@@ -566,13 +557,11 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "custom_base_url",
             "placeholder": "http://localhost:8000/v1",
             "value": state.custom_base_url_input,
-            "disabled": busy
         }));
         provider_card.push(json!({
             "type": "button",
             "id": "apply_url",
             "text": "Use URL",
-            "disabled": busy
         }));
     }
     nodes.push(json!({
@@ -595,7 +584,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "new_provider_name",
             "value": state.new_provider_name,
             "placeholder": "e.g. Local vLLM",
-            "disabled": busy
         }),
         json!({ "type": "text", "muted": true, "text": "Base URL" }),
         json!({
@@ -603,14 +591,12 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "new_provider_url",
             "value": state.new_provider_url,
             "placeholder": "http://localhost:8000/v1",
-            "disabled": busy
         }),
         json!({
             "type": "input",
             "id": "new_provider_model",
             "value": state.new_provider_model,
             "placeholder": "Optional default model (fallback if /models is unavailable)",
-            "disabled": busy
         }),
         json!({ "type": "text", "muted": true, "text": "Protocol" }),
         json!({
@@ -618,7 +604,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "new_provider_protocol",
             "kind": "dropdown",
             "compact": true,
-            "disabled": busy,
             "options": ["OpenAI-compatible", "Anthropic", "Google Gemini"],
             "value": state.new_provider_protocol.min(2)
         }),
@@ -627,7 +612,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "id": "add_provider",
             "text": "Add provider",
             "primary": true,
-            "disabled": busy
         }),
     ];
     for (index, (id, custom)) in state.config.custom_providers.iter().enumerate() {
@@ -648,7 +632,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "icon": "winc:delete",
             "compact": true,
             "tooltip": format!("Remove provider {} ({})", custom.name, id),
-            "disabled": busy
         }));
     }
     nodes.push(json!({
@@ -671,7 +654,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
                 "id": "compact_every",
                 "kind": "dropdown",
                 "compact": true,
-                "disabled": busy,
                 "options": [
                     "Off",
                     "Every 10 messages",
@@ -689,7 +671,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
                 "value": state.compact_tokens_input,
                 "placeholder": "e.g. 100000 (0 = off)",
                 "tooltip": "Compact when the context reaches this many tokens. Press Enter to apply.",
-                "disabled": busy
             },
             { "type": "text", "muted": true, "text": "Compaction file" },
             { "type": "text", "muted": true, "text": clip_chars(&compact_path, 300) },
@@ -697,7 +678,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
                 "type": "button",
                 "id": "open_compaction",
                 "text": "Open compaction JSON",
-                "disabled": busy
             }
         ]
     }));
@@ -715,7 +695,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
                 "id": "history_location",
                 "kind": "dropdown",
                 "compact": true,
-                "disabled": busy,
                 "options": ["Local app data", "Workspace (.wincagent)"],
                 "value": if state.config.history_in_workspace { 1 } else { 0 }
             },
@@ -725,7 +704,6 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
                 "type": "button",
                 "id": "open_history",
                 "text": "Open history JSON",
-                "disabled": busy
             }
         ]
     }));

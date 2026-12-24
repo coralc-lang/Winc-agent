@@ -37,15 +37,15 @@ fn system_prompt(workspace: Option<&Path>) -> String {
 pub fn submit_prompt(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
     let (def, base_url, api_key, model, thinking, cancel, workspace) = {
         let Ok(mut state) = shared.lock() else { return };
-        if state.busy {
-            return;
-        }
         let prompt = submitted
             .map(str::trim)
             .filter(|s| !s.is_empty())
             .map(str::to_string)
             .unwrap_or_else(|| state.input.trim().to_string());
         if prompt.is_empty() {
+            if state.busy {
+                return;
+            }
             state.chat_status = "Type a message first.".to_string();
             drop(state);
             ui::render(shared, outbox);
@@ -54,6 +54,9 @@ pub fn submit_prompt(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) 
         if prompt.starts_with('/') {
             drop(state);
             crate::commands::handle(shared, outbox, &prompt);
+            return;
+        }
+        if state.busy {
             return;
         }
         let def = state.provider();
@@ -377,6 +380,12 @@ fn handle_tool_call(
                 }
                 ui::render(shared, outbox);
             } else {
+                let category = match &mutation {
+                    Mutation::Write { .. } => "edits",
+                    Mutation::Command { .. } => "commands",
+                    Mutation::Noop { .. } => "",
+                }
+                .to_string();
                 let (description, detail, is_diff) = mutation.permission();
                 let (tx, rx) = mpsc::channel::<bool>();
                 {
@@ -387,6 +396,7 @@ fn handle_tool_call(
                         description,
                         detail,
                         is_diff,
+                        category,
                         reply: tx,
                     });
                     state.chat_status = "Waiting for permission…".to_string();

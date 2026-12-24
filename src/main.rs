@@ -148,9 +148,6 @@ pub(crate) fn trigger_fetch_models(shared: &Shared, outbox: &Outbox) {
 pub(crate) fn change_provider(shared: &Shared, outbox: &Outbox, index: usize) {
     let (def, key, custom_base, custom_url) = {
         let Ok(mut state) = shared.lock() else { return };
-        if state.busy {
-            return;
-        }
         let Some(def) = crate::config::providers(&state.config).get(index).cloned() else {
             return;
         };
@@ -201,9 +198,6 @@ pub(crate) fn change_provider(shared: &Shared, outbox: &Outbox, index: usize) {
 fn change_model(shared: &Shared, outbox: &Outbox, index: usize) {
     {
         let Ok(mut state) = shared.lock() else { return };
-        if state.busy {
-            return;
-        }
         let Some(model) = state.models.get(index).cloned() else {
             return;
         };
@@ -218,9 +212,6 @@ fn change_model(shared: &Shared, outbox: &Outbox, index: usize) {
 fn save_api_key(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
     let def = {
         let Ok(mut state) = shared.lock() else { return };
-        if state.busy {
-            return;
-        }
         if let Some(value) = submitted {
             state.api_key_input = value.to_string();
         }
@@ -266,9 +257,6 @@ fn save_api_key(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
 fn apply_custom_url(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
     let should_fetch = {
         let Ok(mut state) = shared.lock() else { return };
-        if state.busy {
-            return;
-        }
         if state.config.provider != "custom" {
             return;
         }
@@ -341,9 +329,6 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
         if let Ok(index) = index.parse::<usize>() {
             let (removed_current, removed_id, config) = {
                 let Ok(mut state) = shared.lock() else { return };
-                if state.busy {
-                    return;
-                }
                 let id = state.config.custom_providers.keys().nth(index).cloned();
                 let Some(id) = id else { return };
                 state.config.custom_providers.remove(&id);
@@ -401,9 +386,6 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
         "toggle_sessions" => {
             {
                 let Ok(mut state) = shared.lock() else { return };
-                if state.busy {
-                    return;
-                }
                 state.sessions_open = !state.sessions_open;
                 state.sessions = history::list_sessions(state.workspace.as_deref());
             }
@@ -441,9 +423,6 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
         "add_provider" => {
             let (id, name, should_fetch) = {
                 let Ok(mut state) = shared.lock() else { return };
-                if state.busy {
-                    return;
-                }
                 let name = state.new_provider_name.trim().to_string();
                 let url = state.new_provider_url.trim().to_string();
                 let default_model = state.new_provider_model.trim().to_string();
@@ -523,9 +502,6 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
         "open_settings" => {
             {
                 let Ok(mut state) = shared.lock() else { return };
-                if state.busy {
-                    return;
-                }
                 if state.settings_status.trim().is_empty() {
                     let def = state.provider();
                     let key = state.config.api_key_for(&def);
@@ -607,9 +583,6 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
                 if let Some(level) = levels.get(index as usize) {
                     {
                         let Ok(mut state) = shared.lock() else { return };
-                        if state.busy {
-                            return;
-                        }
                         state.config.thinking = level.to_string();
                         state.settings_status = if level.is_empty() {
                             "Thinking strength: default".to_string()
@@ -668,9 +641,6 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
                 };
                 {
                     let Ok(mut state) = shared.lock() else { return };
-                    if state.busy {
-                        return;
-                    }
                     state.config.compact_every = every;
                     state.settings_status = if every == 0 {
                         "Auto-compact: off".to_string()
@@ -687,9 +657,6 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
                 let new_in_workspace = index == 1;
                 let old_in_workspace = {
                     let Ok(mut state) = shared.lock() else { return };
-                    if state.busy {
-                        return;
-                    }
                     let old = state.config.history_in_workspace;
                     state.config.history_in_workspace = new_in_workspace;
                     state.settings_status = if new_in_workspace {
@@ -709,12 +676,13 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
                 let mode = index as usize;
                 {
                     let Ok(mut state) = shared.lock() else { return };
-                    if state.busy || mode > 3 {
+                    if mode > 3 {
                         return;
                     }
                     state.config.auto_approve_edits = mode == 1;
                     state.config.auto_approve_commands = mode == 2;
                     state.config.yolo = mode == 3;
+                    state.auto_allow_pending();
                     state.settings_status = match mode {
                         1 => "Permission mode: auto-approve edits".to_string(),
                         2 => "Permission mode: auto-approve commands".to_string(),
@@ -730,9 +698,6 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
             if let Some(on) = value.as_bool() {
                 {
                     let Ok(mut state) = shared.lock() else { return };
-                    if state.busy {
-                        return;
-                    }
                     let label = match id {
                         "auto_approve_edits" => {
                             state.config.auto_approve_edits = on;
@@ -748,6 +713,7 @@ fn handle_change(shared: &Shared, outbox: &Outbox, id: &str, value: &Value) {
                         }
                     };
                     state.settings_status = format!("{label}: {}", if on { "on" } else { "off" });
+                    state.auto_allow_pending();
                 }
                 save_config(shared);
                 ui::render(shared, outbox);

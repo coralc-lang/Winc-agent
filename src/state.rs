@@ -60,6 +60,7 @@ pub struct PendingPermission {
     pub description: String,
     pub detail: Option<String>,
     pub is_diff: bool,
+    pub category: String,
     pub reply: Sender<bool>,
 }
 
@@ -234,6 +235,19 @@ impl AppState {
             "medium" => 2,
             "high" => 3,
             _ => 0,
+        }
+    }
+
+    pub fn auto_allow_pending(&mut self) {
+        let allow = self.pending.as_ref().is_some_and(|pending| {
+            self.config.yolo
+                || (pending.category == "edits" && self.config.auto_approve_edits)
+                || (pending.category == "commands" && self.config.auto_approve_commands)
+        });
+        if allow {
+            if let Some(pending) = self.pending.take() {
+                let _ = pending.reply.send(true);
+            }
         }
     }
 
