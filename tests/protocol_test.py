@@ -361,7 +361,7 @@ def main():
         target = next(
             n["id"]
             for n in walk_nodes(drawer["params"]["nodes"])
-            if str(n.get("id", "")).startswith("session_open_") and "read hello" in str(n.get("text", ""))
+            if str(n.get("id", "")).startswith("session_open_") and "read hello" in json.dumps(n)
         )
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": target})
         switched = frames.wait_render(lambda p: p.get("page") == "agent" and "Read complete." in json.dumps(p))

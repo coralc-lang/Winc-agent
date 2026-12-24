@@ -125,13 +125,17 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
         let mut items: Vec<Value> = vec![
             json!({ "type": "text", "spans": [{ "text": "CHATS", "bold": true }] }),
             json!({
-                "type": "button",
+                "type": "box",
+                "direction": "row",
+                "click": true,
                 "id": "new_chat_list",
-                "text": "New chat",
-                "icon": "winc:add",
-                "compact": true,
-                "tooltip": "New chat",
-                "disabled": busy
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "text",
+                        "spans": [{ "text": "New chat", "bold": true }]
+                    }
+                ]
             }),
         ];
         if state.sessions.is_empty() {
@@ -142,22 +146,28 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                     .session_id
                     .as_ref()
                     .is_some_and(|id| id == &session.id);
+                let title = clip_chars(session.title.trim(), 48);
                 items.push(json!({
                     "type": "box",
                     "direction": "row",
                     "gap": 6,
                     "children": [
                         {
-                            "type": "button",
+                            "type": "box",
+                            "direction": "row",
+                            "click": true,
+                            "selected": active,
                             "id": format!("session_open_{index}"),
-                            "text": format!(
-                                "{}{} · {} msgs",
-                                if active { "• " } else { "" },
-                                clip_chars(session.title.trim(), 42),
-                                session.message_count
-                            ),
-                            "tooltip": session.title,
-                            "disabled": busy
+                            "gap": 8,
+                            "children": [
+                                {
+                                    "type": "text",
+                                    "spans": [
+                                        { "text": title, "bold": active },
+                                        { "text": format!("  {} msgs", session.message_count), "dim": true }
+                                    ]
+                                }
+                            ]
                         },
                         {
                             "type": "button",
@@ -172,13 +182,6 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                 }));
             }
         }
-        items.push(json!({
-            "type": "button",
-            "id": "close_sessions",
-            "text": "Close",
-            "compact": true,
-            "tooltip": "Close chats list"
-        }));
         messages.push(json!({
             "type": "box",
             "style": "card",
