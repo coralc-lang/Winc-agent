@@ -1,0 +1,7 @@
+{
+  "plugin.name": "Winc Agent",
+  "plugin.description": "编辑器内的 AI 编程代理，支持服务商与模型选择、权限审批、编辑和差异查看。",
+  "page.agent.title": "Agent",
+  "button.agent.title": "打开 Winc Agent",
+  "page.settings.title": "Agent 设置"
+}

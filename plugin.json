@@ -1,0 +1,51 @@
+{
+  "$schema": "https://winc.si/schema/plugin.schema.json",
+  "manifestVersion": 1,
+  "type": "code",
+  "id": "cerie.winc-agent",
+  "name": "%plugin.name%",
+  "description": "%plugin.description%",
+  "version": "0.1.0",
+  "winc": ">=0.3.1031-nightly.3",
+  "license": "MIT",
+  "permissions": [
+    { "kind": "process", "command": "${plugin:dir}/bin/winc-agent" },
+    { "kind": "process", "command": "curl" },
+    { "kind": "process", "command": "bash" },
+    { "kind": "process", "command": "sh" },
+    { "kind": "process", "command": "cmd" }
+  ],
+  "requires": [
+    { "program": "curl", "message": "Winc Agent needs curl on PATH to talk to model providers." }
+  ],
+  "main": {
+    "command": "${plugin:dir}/bin/winc-agent",
+    "files": ["bin/winc-agent"]
+  },
+  "contributes": {
+    "pages": [
+      {
+        "id": "agent",
+        "title": "%page.agent.title%",
+        "where": "panel",
+        "icon": "winc:generate"
+      },
+      {
+        "id": "settings",
+        "title": "%page.settings.title%",
+        "where": "panel",
+        "icon": "winc:configure"
+      }
+    ],
+    "keybindings": [
+      {
+        "key": "ctrl+alt+a",
+        "command": "page:cerie.winc-agent.agent"
+      },
+      {
+        "key": "ctrl+alt+shift+a",
+        "command": "page:cerie.winc-agent.settings"
+      }
+    ]
+  }
+}

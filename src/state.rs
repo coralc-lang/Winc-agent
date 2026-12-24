@@ -1,0 +1,257 @@
+use std::path::PathBuf;
+use std::process::Child;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::config::{Config, ProviderDef};
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+pub struct Usage {
+    #[serde(default)]
+    pub input_tokens: u64,
+    #[serde(default)]
+    pub output_tokens: u64,
+    #[serde(default)]
+    pub total_tokens: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct SessionInfo {
+    pub id: String,
+    pub title: String,
+    pub updated_at: String,
+    pub message_count: usize,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct ToolCall {
+    pub id: String,
+    pub name: String,
+    pub arguments: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "snake_case")]
+pub enum History {
+    User {
+        content: String,
+    },
+    Assistant {
+        content: String,
+        tool_calls: Vec<ToolCall>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        gemini_parts: Option<Vec<serde_json::Value>>,
+    },
+    Tool {
+        id: String,
+        name: String,
+        content: String,
+        summary: String,
+        diff: Option<String>,
+        output: Option<String>,
+    },
+}
+
+#[derive(Clone)]
+pub struct PendingPermission {
+    pub description: String,
+    pub detail: Option<String>,
+    pub is_diff: bool,
+    pub reply: Sender<bool>,
+}
+
+#[derive(Clone, Default)]
+pub struct CancelToken {
+    inner: Arc<CancelInner>,
+}
+
+#[derive(Default)]
+struct CancelInner {
+    cancelled: AtomicBool,
+    child: Mutex<Option<Child>>,
+}
+
+impl CancelToken {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn cancel(&self) {
+        self.inner.cancelled.store(true, Ordering::SeqCst);
+        if let Ok(mut child) = self.inner.child.lock() {
+            if let Some(child) = child.as_mut() {
+                let _ = child.kill();
+            }
+        }
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.inner.cancelled.load(Ordering::SeqCst)
+    }
+
+    pub fn set_child(&self, child: Child) {
+        if let Ok(mut slot) = self.inner.child.lock() {
+            *slot = Some(child);
+        }
+    }
+
+    pub fn take_child(&self) -> Option<Child> {
+        self.inner
+            .child
+            .lock()
+            .ok()
+            .and_then(|mut slot| slot.take())
+    }
+}
+
+pub struct AppState {
+    pub workspace: Option<PathBuf>,
+    pub remote_workspace: bool,
+    pub agent_tab: Option<u64>,
+    pub settings_tab: Option<u64>,
+    pub config: Config,
+    pub models: Vec<String>,
+    pub models_generation: u64,
+    pub api_key_input: String,
+    pub custom_base_url_input: String,
+    pub input: String,
+    pub history: Vec<History>,
+    pub session_id: Option<String>,
+    pub sessions: Vec<SessionInfo>,
+    pub compacted_context: Option<String>,
+    pub compacted_until: usize,
+    pub usage: Usage,
+    pub last_context_tokens: u64,
+    pub compact_tokens_input: String,
+    pub new_provider_name: String,
+    pub new_provider_url: String,
+    pub new_provider_protocol: usize,
+    pub new_provider_model: String,
+    pub pending: Option<PendingPermission>,
+    pub settings_status: String,
+    pub chat_status: String,
+    pub inline_settings: bool,
+    pub near_end: bool,
+    pub busy: bool,
+    pub cancel: Option<CancelToken>,
+    pub diff_counter: u64,
+    pub initialized: bool,
+}
+
+impl AppState {
+    pub fn new() -> Self {
+        let config = Config::load();
+        let custom_base_url_input = config.custom_base_url.clone();
+        let compact_tokens_input = config.compact_after_tokens.to_string();
+        Self {
+            workspace: None,
+            remote_workspace: false,
+            agent_tab: None,
+            settings_tab: None,
+            config,
+            models: Vec::new(),
+            models_generation: 0,
+            api_key_input: String::new(),
+            custom_base_url_input,
+            input: String::new(),
+            history: Vec::new(),
+            session_id: None,
+            sessions: Vec::new(),
+            compacted_context: None,
+            compacted_until: 0,
+            usage: Usage::default(),
+            last_context_tokens: 0,
+            compact_tokens_input,
+            new_provider_name: String::new(),
+            new_provider_url: String::new(),
+            new_provider_protocol: 0,
+            new_provider_model: String::new(),
+            pending: None,
+            settings_status: String::new(),
+            chat_status: String::new(),
+            inline_settings: false,
+            near_end: true,
+            busy: false,
+            cancel: None,
+            diff_counter: 0,
+            initialized: false,
+        }
+    }
+
+    pub fn provider(&self) -> ProviderDef {
+        crate::config::provider(&self.config, &self.config.provider)
+    }
+
+    pub fn provider_index(&self) -> usize {
+        crate::config::providers(&self.config)
+            .iter()
+            .position(|p| p.id == self.config.provider)
+            .unwrap_or(0)
+    }
+
+    pub fn model(&self) -> String {
+        let def = self.provider();
+        self.config.model_for(&def)
+    }
+
+    pub fn model_index(&self) -> usize {
+        let current = self.model();
+        self.models.iter().position(|m| *m == current).unwrap_or(0)
+    }
+
+    pub fn compact_interval_index(&self) -> usize {
+        match self.config.compact_every {
+            0 => 0,
+            10 => 1,
+            20 => 2,
+            40 => 3,
+            80 => 4,
+            _ => 3,
+        }
+    }
+
+    pub fn permission_mode_index(&self) -> usize {
+        if self.config.yolo || (self.config.auto_approve_edits && self.config.auto_approve_commands)
+        {
+            3
+        } else if self.config.auto_approve_edits {
+            1
+        } else if self.config.auto_approve_commands {
+            2
+        } else {
+            0
+        }
+    }
+
+    pub fn thinking_index(&self) -> usize {
+        match self.config.thinking.as_str() {
+            "low" => 1,
+            "medium" => 2,
+            "high" => 3,
+            _ => 0,
+        }
+    }
+
+    pub fn page_tab(&self, page: &str) -> Option<u64> {
+        match page {
+            "agent" => self.agent_tab,
+            "settings" => self.settings_tab,
+            _ => None,
+        }
+    }
+}
+
+pub type Shared = Arc<Mutex<AppState>>;
+
+pub fn format_tokens(value: u64) -> String {
+    if value >= 1_000_000 {
+        format!("{:.1}M", value as f64 / 1_000_000.0)
+    } else if value >= 1_000 {
+        format!("{:.1}k", value as f64 / 1_000.0)
+    } else {
+        value.to_string()
+    }
+}

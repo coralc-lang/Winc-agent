@@ -1,0 +1,7 @@
+{
+  "plugin.name": "Winc Agent",
+  "plugin.description": "In-editor AI coding agent with provider/model selection, permissions, edits and diffs.",
+  "page.agent.title": "Agent",
+  "button.agent.title": "Open Winc Agent",
+  "page.settings.title": "Agent Settings"
+}
