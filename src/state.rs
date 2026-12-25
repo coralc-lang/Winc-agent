@@ -51,6 +51,24 @@ pub struct ToolCall {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct TodoItem {
+    pub id: String,
+    pub text: String,
+    pub status: String,
+}
+
+impl Default for TodoItem {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            text: String::new(),
+            status: "pending".to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "snake_case")]
 pub enum History {
     User {
@@ -61,6 +79,8 @@ pub enum History {
         tool_calls: Vec<ToolCall>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         gemini_parts: Option<Vec<serde_json::Value>>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        reasoning: String,
     },
     Tool {
         id: String,
@@ -80,6 +100,8 @@ pub struct PendingPermission {
     pub detail: Option<String>,
     pub is_diff: bool,
     pub category: String,
+    pub allow_label: Option<String>,
+    pub deny_label: Option<String>,
     pub reply: Sender<bool>,
 }
 
@@ -112,9 +134,22 @@ impl CancelToken {
         self.inner.cancelled.load(Ordering::SeqCst)
     }
 
-    pub fn set_child(&self, child: Child) {
+    pub fn set_child(&self, mut child: Child) {
+        if self.is_cancelled() {
+            let _ = child.kill();
+            let _ = child.wait();
+            return;
+        }
         if let Ok(mut slot) = self.inner.child.lock() {
+            if self.is_cancelled() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return;
+            }
             *slot = Some(child);
+        } else {
+            let _ = child.kill();
+            let _ = child.wait();
         }
     }
 
@@ -142,13 +177,18 @@ pub struct AppState {
     pub session_id: Option<String>,
     pub sessions: Vec<SessionInfo>,
     pub file_changes: Vec<FileChange>,
+    pub todos: Vec<TodoItem>,
     pub change_counter: u64,
     pub expanded_change: Option<String>,
+    pub expanded_thinking: Option<String>,
+    pub expanded_todos: bool,
+    pub detail_view: Option<String>,
     pub compacted_context: Option<String>,
     pub compacted_until: usize,
     pub usage: Usage,
     pub last_context_tokens: u64,
     pub compact_tokens_input: String,
+    pub chat_font_size_input: String,
     pub new_provider_name: String,
     pub new_provider_url: String,
     pub new_provider_protocol: usize,
@@ -158,6 +198,7 @@ pub struct AppState {
     pub chat_status: String,
     pub inline_settings: bool,
     pub sessions_open: bool,
+    pub scroll_lock_until: std::time::Instant,
     pub near_end: bool,
     pub busy: bool,
     pub cancel: Option<CancelToken>,
@@ -169,6 +210,7 @@ impl AppState {
         let config = Config::load();
         let custom_base_url_input = config.custom_base_url.clone();
         let compact_tokens_input = config.compact_after_tokens.to_string();
+        let chat_font_size_input = config.chat_font_size().to_string();
         Self {
             workspace: None,
             remote_workspace: false,
@@ -184,13 +226,18 @@ impl AppState {
             session_id: None,
             sessions: Vec::new(),
             file_changes: Vec::new(),
+            todos: Vec::new(),
             change_counter: 0,
             expanded_change: None,
+            expanded_thinking: None,
+            expanded_todos: false,
+            detail_view: None,
             compacted_context: None,
             compacted_until: 0,
             usage: Usage::default(),
             last_context_tokens: 0,
             compact_tokens_input,
+            chat_font_size_input,
             new_provider_name: String::new(),
             new_provider_url: String::new(),
             new_provider_protocol: 0,
@@ -201,6 +248,7 @@ impl AppState {
             inline_settings: false,
             sessions_open: false,
             near_end: true,
+            scroll_lock_until: std::time::Instant::now(),
             busy: false,
             cancel: None,
             initialized: false,
@@ -263,9 +311,10 @@ impl AppState {
 
     pub fn auto_allow_pending(&mut self) {
         let allow = self.pending.as_ref().is_some_and(|pending| {
-            self.config.yolo
-                || (pending.category == "edits" && self.config.auto_approve_edits)
-                || (pending.category == "commands" && self.config.auto_approve_commands)
+            pending.category != "iterations"
+                && (self.config.yolo
+                    || (pending.category == "edits" && self.config.auto_approve_edits)
+                    || (pending.category == "commands" && self.config.auto_approve_commands))
         });
         if allow {
             if let Some(pending) = self.pending.take() {
@@ -280,6 +329,30 @@ impl AppState {
             "settings" => self.settings_tab,
             _ => None,
         }
+    }
+    pub fn apply_todos(&mut self, mut todos: Vec<TodoItem>) {
+        let mut counter = 0usize;
+        for todo in &mut todos {
+            counter += 1;
+            if todo.id.trim().is_empty() {
+                todo.id = format!("todo-{counter}");
+            }
+            let status = todo.status.trim().to_ascii_lowercase();
+            todo.status = match status.as_str() {
+                "done" | "completed" | "complete" | "finished" => "done".to_string(),
+                "active" | "doing" | "in_progress" | "in-progress" | "started" => {
+                    "in_progress".to_string()
+                }
+                "blocked" | "blocking" => "blocked".to_string(),
+                "cancelled" | "canceled" | "abandoned" => "cancelled".to_string(),
+                _ => "pending".to_string(),
+            };
+            todo.text = todo.text.trim().to_string();
+        }
+        self.todos = todos
+            .into_iter()
+            .filter(|todo| !todo.text.is_empty())
+            .collect();
     }
 }
 

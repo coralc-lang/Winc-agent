@@ -17,6 +17,7 @@ pub struct ToolSpec {
 
 pub struct ChatResponse {
     pub content: String,
+    pub reasoning: String,
     pub tool_calls: Vec<ToolCall>,
     pub gemini_parts: Option<Vec<Value>>,
     pub usage: Usage,
@@ -456,7 +457,11 @@ fn openai_messages(system: &str, history: &[History]) -> Vec<Value> {
     messages
 }
 
-fn openai_finish(content: String, parts: BTreeMap<u64, (String, String, String)>) -> ChatResponse {
+fn openai_finish(
+    content: String,
+    reasoning: String,
+    parts: BTreeMap<u64, (String, String, String)>,
+) -> ChatResponse {
     let mut tool_calls = Vec::new();
     for (index, (id, name, arguments)) in parts {
         if name.trim().is_empty() {
@@ -480,6 +485,7 @@ fn openai_finish(content: String, parts: BTreeMap<u64, (String, String, String)>
     }
     ChatResponse {
         content,
+        reasoning,
         tool_calls,
         gemini_parts: None,
         usage: Usage::default(),
@@ -530,6 +536,7 @@ fn chat_openai(
     let config = request_config(&url, &headers, Some(&body.to_string()));
 
     let mut content = String::new();
+    let mut reasoning = String::new();
     let mut parts: BTreeMap<u64, (String, String, String)> = BTreeMap::new();
     let mut saw_delta = false;
     let mut done = false;
@@ -586,6 +593,13 @@ fn chat_openai(
                     on_text(&content);
                 }
             }
+            for key in ["reasoning", "reasoning_content", "thinking"] {
+                if let Some(text) = delta.get(key).and_then(Value::as_str) {
+                    if !text.is_empty() {
+                        reasoning.push_str(text);
+                    }
+                }
+            }
             if let Some(calls) = delta.get("tool_calls").and_then(Value::as_array) {
                 for call in calls {
                     let index = call.get("index").and_then(Value::as_u64).unwrap_or(0);
@@ -626,6 +640,11 @@ fn chat_openai(
             .and_then(|choice| choice.get("message"))
         {
             content = extract_message_text(message.get("content"));
+            for key in ["reasoning", "reasoning_content", "thinking"] {
+                if let Some(text) = message.get(key).and_then(Value::as_str) {
+                    reasoning.push_str(text);
+                }
+            }
             if let Some(calls) = message.get("tool_calls").and_then(Value::as_array) {
                 for (index, call) in calls.iter().enumerate() {
                     let index = call
@@ -667,7 +686,7 @@ fn chat_openai(
             return Err("Unexpected provider response".to_string());
         }
     }
-    let mut response = openai_finish(content, parts);
+    let mut response = openai_finish(content, reasoning, parts);
     response.usage = usage;
     if response.content.trim().is_empty() && response.tool_calls.is_empty() {
         return Err("The model returned an empty response".to_string());
@@ -769,6 +788,7 @@ fn anthropic_parse_payload(value: &Value) -> Option<ChatResponse> {
     }
     Some(ChatResponse {
         content,
+        reasoning: String::new(),
         tool_calls,
         gemini_parts: None,
         usage: Usage::default(),
@@ -1012,6 +1032,7 @@ fn chat_anthropic(
     }
     Ok(ChatResponse {
         content,
+        reasoning: String::new(),
         tool_calls,
         gemini_parts: None,
         usage,
@@ -1038,6 +1059,7 @@ fn gemini_contents(history: &[History]) -> Vec<Value> {
                 content,
                 tool_calls,
                 gemini_parts,
+                ..
             } => {
                 if let Some(parts) = gemini_parts {
                     for part in parts {
@@ -1195,6 +1217,7 @@ fn chat_gemini(
     }
     Ok(ChatResponse {
         content,
+        reasoning: String::new(),
         tool_calls,
         gemini_parts: Some(parts),
         usage,

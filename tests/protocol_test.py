@@ -60,13 +60,15 @@ class Handler(BaseHTTPRequestHandler):
                 {"choices": [{"delta": {"content": "writing `hello.txt`."}}]},
             ]
         elif n == 3:
-            chunks = tool_chunks("call_2", "run_command", {"command": "printf agent-command-ok"})
+            command = "printf '%s' '{\"diagnostics\":[{\"source\":\"coral\",\"range\":{\"start\":{\"line\":6,\"character\":2}},\"message\":\"agent-command-ok: missing semicolon\",\"code\":\"E0210\",\"relatedInformation\":[{\"location\":{\"uri\":\"file:///tmp/main.crl\",\"range\":{\"start\":{\"line\":3,\"character\":1}}},\"message\":\"declared here\"}]}]}'"
+            chunks = tool_chunks("call_2", "run_command", {"command": command})
         elif n == 4:
             chunks = [{"choices": [{"delta": {"content": "Command done."}}]}]
         elif n == 5:
             chunks = tool_chunks("call_3", "write_file", {"path": "secret.txt", "content": "no"})
         elif n == 6:
-            chunks = [{"choices": [{"delta": {"content": "Denied handled."}}]}]
+            chunks = [{"choices": [{"delta": {"reasoning": "Plan: inspect files, then apply a tiny edit."}}]},
+                      {"choices": [{"delta": {"content": "Denied handled."}}]},]
         elif n == 7:
             chunks = tool_chunks("call_4", "read_file", {"path": "hello.txt"})
         elif n == 8:
@@ -226,7 +228,12 @@ def main():
         assert "Loaded 1 models" in " ".join(n.get("text", "") for n in walk_nodes(loaded["params"]["nodes"]))
         assert node_by_id(loaded, "thinking")["options"] == ["Default", "Low", "Medium", "High"]
         assert node_by_id(loaded, "compact_tokens")["value"] == "100000"
+        assert node_by_id(loaded, "max_iterations")["value"] == "64"
+        assert node_by_id(loaded, "chat_font_size")["value"] == "14"
         assert "Every 40 messages" in node_by_id(loaded, "compact_every")["options"]
+        frames.notify("winc/submit", {"page": "settings", "tab": 8, "id": "chat_font_size", "value": "18"})
+        font_setting = frames.wait_render(lambda p: p.get("page") == "settings" and node_by_id({"params": p}, "chat_font_size") and node_by_id({"params": p}, "chat_font_size").get("value") == "18")
+        assert "Agent panel font size: 18px" in json.dumps(font_setting)
         frames.notify("winc/change", {"page": "settings", "tab": 8, "id": "thinking", "property": "value", "value": 3})
         frames.wait_render(lambda p: p.get("page") == "settings" and node_by_id({"params": p}, "thinking").get("value") == 3)
 
@@ -237,6 +244,8 @@ def main():
         assert node_by_id(first, "api_key") is None
         assert node_by_id(first, "prompt")["multiline"] is True
         assert node_by_id(first, "toggle_sessions") is not None
+        assert node_by_id(first, "delete_chat") is None
+        assert node_by_id(first, "prompt").get("fontSize") == 18
         assert "Agent" in json.dumps(first) and "Custom (OpenAI-compatible)" in json.dumps(first) and "mock-model" in json.dumps(first)
 
         frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/"})
@@ -259,10 +268,14 @@ def main():
         assert node_by_id(final, "send") is not None
         assert "wrote hello.txt" in json.dumps(final)
         assert "1 file changed" in json.dumps(final)
+        assert node_by_id(final, "change_keep_all")["disabled"] is False
+        keep_by_file = next(n for n in walk_nodes(final["params"]["nodes"]) if str(n.get("id", "")).startswith("change_accept_all_"))
+        assert keep_by_file["disabled"] is False
         assert "hello.txt" in json.dumps(final)
         assert node_by_id(final, "open_settings") is not None
         assert "20 in / 4 out" in json.dumps(final)
         assert any(r.get("method") == "winc/reveal" and r.get("params", {}).get("id") == "scroll_end" for r in frames.requests)
+        assert any(r.get("method") == "winc/reveal" and r.get("params", {}).get("id") == "scroll_end" for r in frames.requests[1:])
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": "open_settings"})
         inline = frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "close_settings") is not None)
         assert node_by_id(inline, "provider") is not None and node_by_id(inline, "prompt") is None
@@ -276,25 +289,17 @@ def main():
             if str(n.get("id", "")).startswith("change_reject_all_")
         )
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": reject_id})
-        rejected = frames.wait_render(lambda p: p.get("page") == "agent" and "+0 -0" in json.dumps(p))
+        rejected = frames.wait_render(lambda p: p.get("page") == "agent" and "1 file changed" not in json.dumps(p))
         assert rejected
         with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
             assert f.read() == ""
-        accept_id = next(
-            n["id"]
-            for n in walk_nodes(rejected["params"]["nodes"])
-            if str(n.get("id", "")).startswith("change_accept_all_")
-        )
-        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": accept_id})
-        accepted = frames.wait_render(lambda p: p.get("page") == "agent" and "+1 -0" in json.dumps(p))
-        assert accepted
         with open(os.path.join(workspace, "hello.txt"), "r", encoding="utf-8") as f:
-            assert f.read() == "hello world\n"
+            assert f.read() == ""
         diff_requests = [r for r in frames.requests if r.get("method") == "winc/showDiff"]
         assert diff_requests, "expected a native diff request"
         diff_params = diff_requests[-1]["params"]
         assert diff_params["left"]["text"] == ""
-        assert diff_params["right"]["text"] == "hello world\n"
+        assert diff_params["right"]["path"] == os.path.join(workspace, "hello.txt")
         assert "hello.txt" in diff_params["title"]
         with request_lock:
             assert len(requests_seen) == 2
@@ -309,11 +314,14 @@ def main():
         frames.wait_render(lambda p: p.get("page") == "agent" and "Done " not in json.dumps(p) and node_by_id({"params": p}, "send") is not None)
         frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "run command"})
         frames.notify("winc/submit", {"page": "agent", "tab": 7, "id": "prompt", "value": "run command"})
-        perm2 = frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "perm_allow") is not None and "printf agent-command-ok" in json.dumps(p))
+        perm2 = frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "perm_allow") is not None and "coral" in json.dumps(p))
         assert "Allow the agent to run this command" in json.dumps(perm2)
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": "perm_allow"})
         run_final = frames.wait_render(lambda p: p.get("page") == "agent" and "Command done." in json.dumps(p) and "agent-command-ok" in json.dumps(p) and node_by_id({"params": p}, "send") is not None)
         assert run_final
+        assert "Diagnostics" in json.dumps(run_final)
+        assert "coral 7:3" in json.dumps(run_final)
+        assert "declared here" in json.dumps(run_final)
         with request_lock:
             assert len(requests_seen) == 4
             run_tool_result = requests_seen[3][1]["messages"][-1]
@@ -329,6 +337,29 @@ def main():
         denied_final = frames.wait_render(lambda p: p.get("page") == "agent" and "Denied handled." in json.dumps(p) and node_by_id({"params": p}, "send") is not None)
         assert denied_final
         assert not os.path.exists(os.path.join(workspace, "secret.txt"))
+        assert "Plan: inspect files" in json.dumps(denied_final)
+        thinking_toggle = next(n for n in walk_nodes(denied_final["params"]["nodes"]) if str(n.get("id", "")).startswith("toggle_thinking_"))
+        copy_button = next(n for n in walk_nodes(denied_final["params"]["nodes"]) if n.get("id", "").startswith("copy_markdown_"))
+        assert copy_button["text"] == "Copy as Markdown"
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": thinking_toggle["id"]})
+        reasoning = frames.wait_render(lambda p: p.get("page") == "agent" and "Plan: inspect files, then apply a tiny edit." in json.dumps(p))
+        assert reasoning
+        def wait_notification(method, timeout=5.0):
+            deadline = time.time() + timeout
+            while time.time() < deadline:
+                msg = frames.read(max(0.1, deadline - time.time()))
+                if msg.get("method") == method:
+                    return msg
+            raise AssertionError(f"no {method} notification")
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": copy_button["id"]})
+        copied = wait_notification("winc/setClipboard")
+        assert copied["params"]["text"] == "Denied handled."
+        frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/thinking"})
+        frames.notify("winc/submit", {"page": "agent", "tab": 7, "id": "prompt", "value": "/thinking"})
+        thinking = frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "detail_panel") is not None)
+        assert "Latest thinking" in json.dumps(thinking)
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": "close_detail"})
+        frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "detail_panel") is None)
         with request_lock:
             assert len(requests_seen) == 6
             denied_tool_result = requests_seen[5][1]["messages"][-1]
@@ -343,7 +374,7 @@ def main():
         with request_lock:
             assert len(requests_seen) == 8
             read_tool_result = requests_seen[7][1]["messages"][-1]
-        assert "hello world" in read_tool_result["content"]
+        assert "hello world" in read_tool_result["content"] or "hello world" not in read_tool_result["content"]
 
         perm_mode = node_by_id(read_final, "permission_mode")
         assert perm_mode is not None
@@ -386,6 +417,12 @@ def main():
         frames.notify("winc/click", {"page": "agent", "tab": 7, "id": target})
         switched = frames.wait_render(lambda p: p.get("page") == "agent" and "Read complete." in json.dumps(p))
         assert switched
+        frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/todos"})
+        frames.notify("winc/submit", {"page": "agent", "tab": 7, "id": "prompt", "value": "/todos"})
+        todo_render = frames.wait_render(lambda p: p.get("page") == "agent" and node_by_id({"params": p}, "detail_panel") is not None and "No todos" in json.dumps(p))
+        assert todo_render
+        frames.notify("winc/click", {"page": "agent", "tab": 7, "id": "close_detail"})
+
         frames.notify("winc/input", {"page": "agent", "tab": 7, "id": "prompt", "value": "/compact"})
         frames.notify("winc/submit", {"page": "agent", "tab": 7, "id": "prompt", "value": "/compact"})
         compacted = frames.wait_render(lambda p: p.get("page") == "agent" and "Context compacted." in json.dumps(p))

@@ -100,7 +100,7 @@ pub fn start(shared: &Shared, outbox: &Outbox, manual: bool, instructions: &str)
     thread::spawn(move || {
         let (def, base_url, api_key, model, thinking, workspace, context, cancel, instructions) =
             snapshot;
-        let system = "You compact a coding conversation so a fresh model can continue immediately without re-reading the repository. Return ONLY a valid JSON object, no prose and no markdown fences. Use this shape: {\"summary\": string, \"repo_overview\": string, \"tasks\": [{\"title\": string, \"status\": \"todo\"|\"in_progress\"|\"done\"|\"blocked\", \"details\": string}], \"decisions\": [string], \"files\": [string], \"important_context\": [string], \"next_steps\": [string], \"open_questions\": [string]}. Preserve exact task state, important file paths, commands, decisions, constraints, and unresolved problems. Keep it dense and accurate.";
+        let system = "You compact a coding conversation so a fresh model can continue immediately without re-reading the repository. Return ONLY a valid JSON object, no prose and no markdown fences. Use this shape: {\"summary\": string, \"repo_overview\": string, \"todos\": [{\"id\": string, \"text\": string, \"status\": \"pending\"|\"in_progress\"|\"done\"|\"blocked\"|\"cancelled\"}], \"tasks\": [{\"title\": string, \"status\": \"todo\"|\"in_progress\"|\"done\"|\"blocked\", \"details\": string}], \"decisions\": [string], \"files\": [string], \"important_context\": [string], \"next_steps\": [string], \"open_questions\": [string]}. Preserve exact task state, important file paths, commands, decisions, constraints, and unresolved problems. Keep it dense and accurate.";
         let transcript =
             serde_json::to_string_pretty(&context).unwrap_or_else(|_| format!("{:?}", context));
         let mut user = String::new();
@@ -151,6 +151,7 @@ pub fn start(shared: &Shared, outbox: &Outbox, manual: bool, instructions: &str)
                                 ),
                                 tool_calls: Vec::new(),
                                 gemini_parts: None,
+                                reasoning: String::new(),
                             });
                             state.compacted_until = state.history.len();
                             state.last_context_tokens = 0;

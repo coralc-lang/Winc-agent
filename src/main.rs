@@ -19,7 +19,7 @@ use std::thread;
 use serde_json::{json, Value};
 
 use crate::protocol::{read_message, Outbox};
-use crate::state::{AppState, Shared};
+use crate::state::{AppState, History, Shared};
 
 fn clip_chars(text: &str, max: usize) -> String {
     let mut out = String::new();
@@ -31,6 +31,14 @@ fn clip_chars(text: &str, max: usize) -> String {
         out.push(c);
     }
     out
+}
+
+fn clipboard(outbox: &Outbox, text: &str) {
+    outbox.notify("winc/setClipboard", json!({ "text": text }));
+    outbox.notify(
+        "winc/notify",
+        json!({ "message": "Copied response as Markdown." }),
+    );
 }
 
 fn save_config(shared: &Shared) {
@@ -284,12 +292,64 @@ fn apply_custom_url(shared: &Shared, outbox: &Outbox, submitted: Option<&str>) {
 }
 
 fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
+    if id == "close_detail" {
+        {
+            let Ok(mut state) = shared.lock() else { return };
+            state.detail_view = None;
+        }
+        ui::render(shared, outbox);
+        return;
+    }
+    if id == "show_todos" || id == "show_todos_button" || id == "todos" {
+        {
+            let Ok(mut state) = shared.lock() else { return };
+            state.expanded_todos = true;
+            state.detail_view = Some("todos".to_string());
+        }
+        ui::render(shared, outbox);
+        return;
+    }
+    if id == "hide_todos" {
+        {
+            let Ok(mut state) = shared.lock() else { return };
+            state.expanded_todos = false;
+        }
+        ui::render(shared, outbox);
+        return;
+    }
+    if let Some(target) = id.strip_prefix("toggle_thinking_") {
+        {
+            let Ok(mut state) = shared.lock() else { return };
+            state.expanded_thinking = if state.expanded_thinking.as_deref() == Some(target) {
+                None
+            } else {
+                Some(target.to_string())
+            };
+        }
+        ui::render(shared, outbox);
+        return;
+    }
+    if let Some(index) = id.strip_prefix("copy_markdown_") {
+        if let Ok(index) = index.parse::<usize>() {
+            let text = shared
+                .lock()
+                .ok()
+                .and_then(|state| match state.history.get(index) {
+                    Some(History::Assistant { content, .. }) => Some(content.clone()),
+                    _ => None,
+                });
+            if let Some(text) = text {
+                clipboard(outbox, &text);
+            }
+        }
+        return;
+    }
     if id == "change_keep_all" {
-        changes::set_everything(shared, outbox, true);
+        changes::resolve_all(shared, outbox, true);
         return;
     }
     if id == "change_undo_all" {
-        changes::set_everything(shared, outbox, false);
+        changes::resolve_all(shared, outbox, false);
         return;
     }
     if let Some(change_id) = id.strip_prefix("change_expand_") {
@@ -309,11 +369,11 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
         return;
     }
     if let Some(rest) = id.strip_prefix("change_accept_all_") {
-        changes::set_all(shared, outbox, rest, true);
+        changes::resolve_change(shared, outbox, rest, true);
         return;
     }
     if let Some(rest) = id.strip_prefix("change_reject_all_") {
-        changes::set_all(shared, outbox, rest, false);
+        changes::resolve_change(shared, outbox, rest, false);
         return;
     }
     if let Some(rest) = id.strip_prefix("change_accept_") {
@@ -348,9 +408,21 @@ fn handle_click(shared: &Shared, outbox: &Outbox, id: &str) {
                 history::select_session(shared, Some(&id));
                 if let Ok(mut state) = shared.lock() {
                     state.sessions_open = false;
+                    state.near_end = true;
+                    state.scroll_lock_until =
+                        std::time::Instant::now() + std::time::Duration::from_millis(700);
                 }
                 ui::render(shared, outbox);
                 ui::focus_prompt(shared, outbox);
+                let shared = shared.clone();
+                let outbox = outbox.clone();
+                thread::spawn(move || {
+                    thread::sleep(std::time::Duration::from_millis(180));
+                    if let Ok(mut state) = shared.lock() {
+                        state.near_end = true;
+                    }
+                    ui::render(&shared, &outbox);
+                });
             }
         }
         return;
@@ -788,6 +860,80 @@ fn set_workspace(state: &mut AppState, workspace: &Value) {
     history::load_into_state(state);
 }
 
+fn diff_request_id(params: &Value) -> Option<String> {
+    for key in ["id", "changeId", "change_id", "diffId", "diff_id"] {
+        if let Some(value) = params.get(key).and_then(Value::as_str) {
+            if !value.trim().is_empty() {
+                return Some(value.to_string());
+            }
+        }
+    }
+    None
+}
+
+fn diff_request_text(params: &Value) -> Option<String> {
+    for key in ["text", "content", "value", "newText", "new_text"] {
+        if let Some(value) = params.get(key).and_then(Value::as_str) {
+            return Some(value.to_string());
+        }
+    }
+    if let Some(right) = params.get("right") {
+        if let Some(value) = right.as_str() {
+            return Some(value.to_string());
+        }
+        if let Some(value) = right.get("text").and_then(Value::as_str) {
+            return Some(value.to_string());
+        }
+    }
+    None
+}
+
+fn params_path(params: &Value) -> Option<PathBuf> {
+    params
+        .get("path")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty())
+        .map(PathBuf::from)
+}
+
+fn read_file_via_winc(
+    reader: &mut BufReader<io::Stdin>,
+    outbox: &Outbox,
+    path: &std::path::Path,
+) -> Option<String> {
+    let id = outbox.request(
+        "winc/readFile",
+        json!({ "path": path.to_string_lossy(), "unsaved": true }),
+    );
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while std::time::Instant::now() < deadline {
+        let message = match read_message(reader) {
+            Ok(Some(message)) => message,
+            _ => return None,
+        };
+        if message.get("id") == Some(&json!(id)) {
+            return message
+                .get("result")
+                .and_then(|result| result.get("text"))
+                .and_then(Value::as_str)
+                .map(str::to_string);
+        }
+        if message.get("method").and_then(Value::as_str) == Some("winc/exit") {
+            return None;
+        }
+    }
+    None
+}
+
+fn find_change_id_for_path(shared: &Shared, path: &std::path::Path) -> Option<String> {
+    let state = shared.lock().ok()?;
+    state
+        .file_changes
+        .iter()
+        .find(|change| change.path == path)
+        .map(|change| change.id.clone())
+}
+
 fn main() {
     let outbox = Outbox::start();
     let shared: Shared = Arc::new(Mutex::new(AppState::new()));
@@ -804,7 +950,36 @@ fn main() {
         let params = message.get("params").cloned().unwrap_or(Value::Null);
         if let Some(id) = message.get("id").cloned() {
             if method == "winc/save" || method == "winc/revert" {
-                outbox.respond(id, json!({}));
+                let path = params_path(&params);
+                let change_id = diff_request_id(&params).or_else(|| {
+                    path.as_deref()
+                        .and_then(|path| find_change_id_for_path(&shared, path))
+                });
+                let result = if method == "winc/save" {
+                    let text = diff_request_text(&params).or_else(|| {
+                        path.as_deref()
+                            .and_then(|path| read_file_via_winc(&mut reader, &outbox, path))
+                    });
+                    match (path.as_deref(), text.as_deref()) {
+                        (Some(path), Some(text)) => changes::apply_saved_text(
+                            &shared,
+                            &outbox,
+                            change_id.as_deref(),
+                            path,
+                            text,
+                        ),
+                        _ => Err("save request has no file path or text".to_string()),
+                    }
+                } else {
+                    match path.as_deref() {
+                        Some(path) => changes::revert_path(&shared, &outbox, path),
+                        None => Err("revert request has no file path".to_string()),
+                    }
+                };
+                match result {
+                    Ok(()) => outbox.respond(id, json!({})),
+                    Err(error) => outbox.respond_error(id, -32007, &error),
+                }
             } else {
                 outbox.respond_error(id, -32601, "Method not found");
             }
@@ -836,7 +1011,12 @@ fn main() {
                             continue;
                         };
                         match page {
-                            "agent" => state.agent_tab = tab,
+                            "agent" => {
+                                state.agent_tab = tab;
+                                state.near_end = true;
+                                state.scroll_lock_until = std::time::Instant::now()
+                                    + std::time::Duration::from_millis(700);
+                            }
                             "settings" => state.settings_tab = tab,
                             _ => {}
                         }
@@ -889,10 +1069,12 @@ fn main() {
             "winc/scrolled" => {
                 if params.get("page").and_then(Value::as_str) == Some("agent") {
                     if let Ok(mut state) = shared.lock() {
-                        state.near_end = params
-                            .get("nearEnd")
-                            .and_then(Value::as_bool)
-                            .unwrap_or(true);
+                        if std::time::Instant::now() >= state.scroll_lock_until {
+                            state.near_end = params
+                                .get("nearEnd")
+                                .and_then(Value::as_bool)
+                                .unwrap_or(true);
+                        }
                     }
                 }
             }
@@ -910,6 +1092,7 @@ fn main() {
                         "api_key" => state.api_key_input = value.to_string(),
                         "custom_base_url" => state.custom_base_url_input = value.to_string(),
                         "compact_tokens" => state.compact_tokens_input = value.to_string(),
+                        "chat_font_size" => state.chat_font_size_input = value.to_string(),
                         "new_provider_name" => state.new_provider_name = value.to_string(),
                         "new_provider_url" => state.new_provider_url = value.to_string(),
                         "new_provider_model" => state.new_provider_model = value.to_string(),
@@ -948,6 +1131,49 @@ fn main() {
                             if let Ok(mut state) = shared.lock() {
                                 state.settings_status =
                                     "Enter a whole number of tokens (0 disables).".to_string();
+                            }
+                            ui::render(&shared, &outbox);
+                        }
+                    }
+                    "max_iterations" => {
+                        let parsed = value.trim().replace(['_', ','], "").parse::<usize>().ok();
+                        if let Some(limit) = parsed {
+                            let limit = limit.clamp(1, 500);
+                            let config = {
+                                let Ok(mut state) = shared.lock() else { return };
+                                state.config.max_iterations = limit;
+                                state.settings_status =
+                                    format!("Tool iteration limit: {limit} rounds");
+                                state.config.clone()
+                            };
+                            config.save();
+                            ui::render(&shared, &outbox);
+                        } else {
+                            if let Ok(mut state) = shared.lock() {
+                                state.settings_status =
+                                    "Enter a whole number from 1 to 500.".to_string();
+                            }
+                            ui::render(&shared, &outbox);
+                        }
+                    }
+                    "chat_font_size" => {
+                        let parsed = value.trim().replace(['_', ','], "").parse::<u32>().ok();
+                        if let Some(size) = parsed {
+                            let size = size.clamp(9, 24);
+                            let normalized = size.to_string();
+                            let config = {
+                                let Ok(mut state) = shared.lock() else { return };
+                                state.config.chat_font_size = size;
+                                state.chat_font_size_input = normalized;
+                                state.settings_status = format!("Agent panel font size: {size}px");
+                                state.config.clone()
+                            };
+                            config.save();
+                            ui::render(&shared, &outbox);
+                        } else {
+                            if let Ok(mut state) = shared.lock() {
+                                state.settings_status =
+                                    "Enter a whole number from 9 to 24.".to_string();
                             }
                             ui::render(&shared, &outbox);
                         }

@@ -15,6 +15,199 @@ fn clip_chars(text: &str, max: usize) -> String {
     out
 }
 
+fn markdown_from_value(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().filter_map(markdown_from_value).collect();
+            if parts.is_empty() {
+                None
+            } else {
+                Some(parts.join("\n\n"))
+            }
+        }
+        Value::Object(map) => {
+            for key in ["value", "markdown", "rendered", "contents"] {
+                if let Some(found) = map.get(key).and_then(markdown_from_value) {
+                    return Some(found);
+                }
+            }
+            for key in ["message", "detail", "description", "documentation", "hint"] {
+                if let Some(Value::String(text)) = map.get(key) {
+                    if !text.trim().is_empty() {
+                        return Some(text.clone());
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn format_range(value: &Value) -> String {
+    let Some(start) = value.get("start") else {
+        return String::new();
+    };
+    let line = start.get("line").and_then(Value::as_u64).unwrap_or(0) + 1;
+    let character = start.get("character").and_then(Value::as_u64).unwrap_or(0) + 1;
+    format!("{line}:{character}")
+}
+
+fn structured_output_nodes(output: &str, summary: &str) -> Option<Vec<Value>> {
+    let value: Value = serde_json::from_str(output.trim()).ok()?;
+    if !value.is_object() && !value.is_array() {
+        return None;
+    }
+    let diagnostics = value
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .cloned()
+        .or_else(|| {
+            if value.get("message").is_some()
+                && (value.get("range").is_some()
+                    || value.get("severity").is_some()
+                    || value.get("code").is_some())
+            {
+                Some(vec![value.clone()])
+            } else {
+                None
+            }
+        });
+    let markdown = value
+        .get("contents")
+        .or_else(|| value.get("hover"))
+        .or_else(|| value.get("documentation"))
+        .and_then(markdown_from_value)
+        .or_else(|| markdown_from_value(&value));
+    if diagnostics.is_none() && markdown.is_none() {
+        return None;
+    }
+    let mut nodes = vec![json!({
+        "type": "text",
+        "muted": true,
+        "text": clip_chars(summary, 300)
+    })];
+    if let Some(ref diagnostics) = diagnostics {
+        nodes.push(json!({
+            "type": "text",
+            "spans": [{ "text": "Diagnostics", "bold": true }]
+        }));
+        if diagnostics.is_empty() {
+            nodes.push(json!({ "type": "text", "muted": true, "text": "No diagnostics." }));
+        }
+        for diagnostic in diagnostics {
+            let severity_raw = diagnostic
+                .get("severity")
+                .and_then(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| value.as_u64().map(|n| n.to_string()))
+                })
+                .unwrap_or_default();
+            let severity = match severity_raw.as_str() {
+                "1" | "error" | "Error" => "error",
+                "2" | "warning" | "Warning" => "warning",
+                "3" | "info" | "information" | "hint" | "Hint" => "info",
+                other => other,
+            };
+            let source = diagnostic
+                .get("source")
+                .and_then(Value::as_str)
+                .unwrap_or("compiler");
+            let range = format_range(&diagnostic.get("range").cloned().unwrap_or(Value::Null));
+            let message = diagnostic
+                .get("message")
+                .and_then(Value::as_str)
+                .unwrap_or("");
+            let code = diagnostic
+                .get("code")
+                .and_then(|value| {
+                    value
+                        .as_str()
+                        .map(str::to_string)
+                        .or_else(|| value.as_u64().map(|n| n.to_string()))
+                })
+                .unwrap_or_default();
+            let mut card = vec![json!({
+                "type": "box",
+                "direction": "row",
+                "gap": 8,
+                "children": [
+                    {
+                        "type": "text",
+                        "spans": [
+                            { "text": format!("[{severity}] "), "bold": true },
+                            { "text": format!("{source} {range}"), "dim": true },
+                            { "text": if code.is_empty() { String::new() } else { format!("  `{code}`") }, "dim": true }
+                        ]
+                    }
+                ]
+            })];
+            if !message.trim().is_empty() {
+                card.push(json!({ "type": "markdown", "source": clip_chars(message, 12_000) }));
+            }
+            let related: Vec<[String; 3]> = diagnostic
+                .get("relatedInformation")
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .map(|item| {
+                            let location = item.get("location");
+                            let uri = location
+                                .and_then(|l| l.get("uri"))
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let file = uri.rsplit('/').next().unwrap_or(uri);
+                            [
+                                file.to_string(),
+                                format_range(
+                                    &location
+                                        .and_then(|l| l.get("range"))
+                                        .cloned()
+                                        .unwrap_or(Value::Null),
+                                ),
+                                item.get("message")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("")
+                                    .to_string(),
+                            ]
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            if !related.is_empty() {
+                card.push(json!({
+                    "type": "table",
+                    "head": ["File", "Position", "Message"],
+                    "body": related,
+                }));
+            }
+            nodes.push(json!({
+                "type": "box",
+                "style": "card",
+                "gap": 6,
+                "children": card
+            }));
+        }
+    }
+    if let Some(markdown) = markdown {
+        if !markdown.trim().is_empty() {
+            nodes.push(json!({
+                "type": "text",
+                "spans": [{ "text": if diagnostics.is_some() { "Details" } else { "Structured output" }, "bold": true }]
+            }));
+            nodes.push(json!({
+                "type": "markdown",
+                "source": clip_chars(&markdown, 16_000)
+            }));
+        }
+    }
+    Some(nodes)
+}
+
 fn fence(language: &str, body: &str, max: usize) -> String {
     let body = clip_chars(body, max);
     let mut out = String::new();
@@ -27,6 +220,154 @@ fn fence(language: &str, body: &str, max: usize) -> String {
     }
     out.push_str("```");
     out
+}
+
+pub fn reasoning_id(content: &str, index: usize) -> String {
+    let mut hash = 0xcbf29ce484222325u64;
+    for byte in content.as_bytes() {
+        hash ^= u64::from(*byte);
+        hash = hash.wrapping_mul(0x100000001b3);
+    }
+    format!("{index}-{hash:016x}")
+}
+
+fn apply_chat_font_size(nodes: &mut [Value], size: u32) {
+    for node in nodes {
+        if let Some(map) = node.as_object_mut() {
+            let kind = map.get("type").and_then(Value::as_str).unwrap_or("");
+            if matches!(kind, "markdown" | "text" | "input" | "button" | "select") {
+                map.insert("fontSize".to_string(), json!(size));
+            }
+            if let Some(children) = map.get_mut("children").and_then(Value::as_array_mut) {
+                apply_chat_font_size(children, size);
+            }
+        }
+    }
+}
+
+fn detail_nodes(state: &AppState) -> Vec<Value> {
+    let kind = state.detail_view.as_deref().unwrap_or("");
+    let mut header = vec![
+        json!({
+            "type": "text",
+            "spans": [
+                {
+                    "text": match kind {
+                        "todos" => "Todos — live",
+                        "thinking" => "Thinking — latest response",
+                        _ => "Detail",
+                    },
+                    "bold": true,
+                }
+            ]
+        }),
+        json!({
+            "type": "box",
+            "grow": true,
+            "children": []
+        }),
+        json!({
+            "type": "button",
+            "id": "close_detail",
+            "text": "Close",
+            "tooltip": "Close detail view",
+            "icon": "winc:close",
+            "compact": true,
+        }),
+    ];
+    let mut children = vec![json!({
+        "type": "box",
+        "direction": "row",
+        "gap": 8,
+        "children": std::mem::take(&mut header),
+    })];
+    match kind {
+        "todos" => {
+            let todos = &state.todos;
+            if todos.is_empty() {
+                children.push(json!({
+                    "type": "text",
+                    "muted": true,
+                    "text": "No todos in this chat yet."
+                }));
+            } else {
+                let done = todos.iter().filter(|todo| todo.status == "done").count();
+                children.push(json!({
+                    "type": "text",
+                    "muted": true,
+                    "text": format!("{} of {} done", done, todos.len()),
+                }));
+                for (index, todo) in todos.iter().enumerate() {
+                    let icon = match todo.status.as_str() {
+                        "done" => "✓",
+                        "in_progress" => "•",
+                        "blocked" => "!",
+                        "cancelled" => "×",
+                        _ => "○",
+                    };
+                    children.push(json!({
+                        "type": "box",
+                        "style": "card",
+                        "direction": "row",
+                        "gap": 8,
+                        "children": [
+                            {
+                                "type": "text",
+                                "spans": [
+                                    { "text": format!("{:>2}. ", index + 1), "dim": true },
+                                    { "text": format!("{icon} "), "bold": true },
+                                    { "text": clip_chars(&todo.text, 240), "bold": todo.status == "in_progress", "dim": todo.status == "done" },
+                                ]
+                            },
+                            { "type": "box", "grow": true, "children": [] },
+                            {
+                                "type": "text",
+                                "muted": true,
+                                "text": todo.status.replace('_', " "),
+                            }
+                        ]
+                    }));
+                }
+            }
+        }
+        "thinking" => {
+            let reasoning = state
+                .history
+                .iter()
+                .rev()
+                .find_map(|item| match item {
+                    History::Assistant { reasoning, .. } if !reasoning.trim().is_empty() => {
+                        Some(reasoning.clone())
+                    }
+                    _ => None,
+                })
+                .unwrap_or_default();
+            if reasoning.trim().is_empty() {
+                children.push(json!({
+                    "type": "text",
+                    "muted": true,
+                    "text": "No thinking text is available in this chat yet."
+                }));
+            } else {
+                children.push(json!({
+                    "type": "markdown",
+                    "source": reasoning,
+                }));
+            }
+        }
+        _ => children.push(json!({
+            "type": "text",
+            "muted": true,
+            "text": "Unknown detail view."
+        })),
+    }
+    vec![json!({
+        "type": "box",
+        "id": "detail_panel",
+        "style": "card",
+        "gap": 6,
+        "children": children,
+    })]
 }
 
 fn chat_nodes(state: &AppState) -> Vec<Value> {
@@ -94,27 +435,49 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             }
         ]
     }));
+    if !state.todos.is_empty() {
+        let done = state
+            .todos
+            .iter()
+            .filter(|todo| todo.status == "done")
+            .count();
+        let next = state
+            .todos
+            .iter()
+            .find(|todo| todo.status == "in_progress" || todo.status == "pending")
+            .map(|todo| clip_chars(&todo.text, 80));
+        let mut spans = vec![
+            json!({ "text": "Todos", "bold": true }),
+            json!({ "text": format!("   {done}/{} done", state.todos.len()), "dim": true }),
+        ];
+        if let Some(next) = next {
+            spans.push(json!({ "text": format!("   • {next}"), "dim": true }));
+        }
+        nodes.push(json!({
+            "type": "box",
+            "direction": "row",
+            "click": true,
+            "id": "show_todos",
+            "gap": 8,
+            "children": [
+                { "type": "text", "spans": spans },
+                { "type": "box", "grow": true, "children": [] },
+                {
+                    "type": "button",
+                    "id": "show_todos_button",
+                    "text": "Details",
+                    "tooltip": "Show todo details",
+                    "icon": "winc:list",
+                    "compact": true
+                }
+            ]
+        }));
+    }
     nodes.push(json!({
-        "type": "box",
-        "direction": "row",
-        "gap": 8,
-        "children": [
-            {
-                "type": "text",
-                "spans": [
-                    { "text": active_title, "bold": true },
-                    { "text": format!("   {provider_name} · {model_label}{effort_label}"), "dim": true }
-                ]
-            },
-            {
-                "type": "button",
-                "id": "delete_chat",
-                "text": "Delete chat",
-                "tooltip": "Delete current chat",
-                "icon": "winc:delete",
-                "compact": true,
-                "disabled": busy || state.session_id.is_none()
-            }
+        "type": "text",
+        "spans": [
+            { "text": active_title, "bold": true },
+            { "text": format!("   {provider_name} · {model_label}{effort_label}"), "dim": true }
         ]
     }));
 
@@ -203,7 +566,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
     }
 
     let start = state.history.len().saturating_sub(36);
-    for item in &state.history[start..] {
+    for (message_index, item) in state.history.iter().enumerate().skip(start) {
         match item {
             History::User { content } => {
                 if content.trim().is_empty() {
@@ -231,12 +594,57 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             History::Assistant {
                 content,
                 tool_calls,
+                reasoning,
                 ..
             } => {
                 if !content.trim().is_empty() {
                     messages.push(json!({
-                        "type": "markdown",
-                        "source": clip_chars(content, 16_000)
+                        "type": "box",
+                        "gap": 4,
+                        "children": [
+                            { "type": "markdown", "source": clip_chars(content, 16_000) },
+                            {
+                                "type": "button",
+                                "id": format!("copy_markdown_{message_index}"),
+                                "text": "Copy as Markdown",
+                                "tooltip": "Copy this response as Markdown",
+                                "icon": "winc:copy",
+                                "compact": true
+                            }
+                        ]
+                    }));
+                }
+                if !reasoning.trim().is_empty() {
+                    let id = reasoning_id(content, message_index);
+                    let expanded = state.expanded_thinking.as_deref() == Some(id.as_str());
+                    let preview = clip_chars(reasoning.trim(), 180);
+                    messages.push(json!({
+                        "type": "box",
+                        "style": "card",
+                        "gap": 4,
+                        "children": [
+                            {
+                                "type": "box",
+                                "direction": "row",
+                                "click": true,
+                                "id": format!("toggle_thinking_{id}"),
+                                "gap": 8,
+                                "children": [
+                                    {
+                                        "type": "text",
+                                        "spans": [
+                                            { "text": if expanded { "▾ Thinking" } else { "▸ Thinking" }, "bold": true },
+                                            { "text": format!("   {preview}"), "dim": true }
+                                        ]
+                                    }
+                                ]
+                            },
+                            if expanded {
+                                json!({ "type": "markdown", "source": reasoning.trim() })
+                            } else {
+                                json!({ "type": "box", "children": [] })
+                            }
+                        ]
                     }));
                 }
                 if !tool_calls.is_empty() {
@@ -275,15 +683,19 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                     }));
                 } else if let Some(output) = output {
                     if !output.trim().is_empty() {
-                        messages.push(json!({
-                            "type": "box",
-                            "style": "card",
-                            "gap": 6,
-                            "children": [
-                                { "type": "text", "muted": true, "text": clip_chars(summary, 300) },
-                                { "type": "markdown", "source": fence("text", output, 4_000) }
-                            ]
-                        }));
+                        if let Some(nodes) = structured_output_nodes(output, summary) {
+                            messages.extend(nodes);
+                        } else {
+                            messages.push(json!({
+                                "type": "box",
+                                "style": "card",
+                                "gap": 6,
+                                "children": [
+                                    { "type": "text", "muted": true, "text": clip_chars(summary, 300) },
+                                    { "type": "markdown", "source": fence("text", output, 4_000) }
+                                ]
+                            }));
+                        }
                     } else {
                         messages.push(json!({
                             "type": "text",
@@ -309,9 +721,21 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
     }
 
     if let Some(pending) = &state.pending {
+        let source = if pending.category == "iterations" {
+            format!(
+                "**{}**\n\n{}",
+                pending.allow_label.as_deref().unwrap_or("Continue"),
+                clip_chars(&pending.description, 1_000)
+            )
+        } else {
+            format!(
+                "**Permission required**\n\n{}",
+                clip_chars(&pending.description, 1_000)
+            )
+        };
         let mut children: Vec<Value> = vec![json!({
             "type": "markdown",
-            "source": format!("**Permission required**\n\n{}", clip_chars(&pending.description, 1_000))
+            "source": source
         })];
         if let Some(detail) = &pending.detail {
             let source = if pending.is_diff {
@@ -326,8 +750,8 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
             "direction": "row",
             "gap": 8,
             "children": [
-                { "type": "button", "id": "perm_allow", "text": "Allow", "primary": true },
-                { "type": "button", "id": "perm_deny", "text": "Deny" }
+                { "type": "button", "id": "perm_allow", "text": pending.allow_label.as_deref().unwrap_or("Allow"), "primary": true },
+                { "type": "button", "id": "perm_deny", "text": pending.deny_label.as_deref().unwrap_or("Deny") }
             ]
         }));
         messages.push(json!({
@@ -348,14 +772,10 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
         let files = state.file_changes.len();
         let mut total_added = 0usize;
         let mut total_removed = 0usize;
-        let mut all_accepted = true;
-        let mut all_rejected = true;
         for change in &state.file_changes {
             let (added, removed) = crate::changes::stats(change);
             total_added += added;
             total_removed += removed;
-            all_accepted &= change.hunks.iter().all(|hunk| hunk.accepted);
-            all_rejected &= change.hunks.iter().all(|hunk| !hunk.accepted);
         }
         let mut card: Vec<Value> = vec![json!({
             "type": "box",
@@ -374,19 +794,18 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                     "id": "change_keep_all",
                     "text": "Keep",
                     "primary": true,
-                    "disabled": busy || all_accepted
+                    "disabled": busy
                 },
                 {
                     "type": "button",
                     "id": "change_undo_all",
                     "text": "Undo",
-                    "disabled": busy || all_rejected
+                    "disabled": busy
                 }
             ]
         })];
         for change in &state.file_changes {
             let (added, removed) = crate::changes::stats(change);
-            let all_accepted = change.hunks.iter().all(|hunk| hunk.accepted);
             let all_rejected = change.hunks.iter().all(|hunk| !hunk.accepted);
             card.push(json!({
                 "type": "box",
@@ -416,7 +835,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                         "tooltip": "Keep this file",
                         "icon": "winc:check",
                         "compact": true,
-                        "disabled": busy || all_accepted
+                        "disabled": busy
                     },
                     {
                         "type": "button",
@@ -425,7 +844,7 @@ fn chat_nodes(state: &AppState) -> Vec<Value> {
                         "tooltip": "Undo this file",
                         "icon": "winc:restart",
                         "compact": true,
-                        "disabled": busy || all_rejected
+                        "disabled": busy
                     }
                 ]
             }));
@@ -622,6 +1041,22 @@ fn settings_nodes(state: &AppState, inline: bool) -> Vec<Value> {
             "options": ["Default", "Low", "Medium", "High"],
             "value": state.thinking_index()
         }),
+        json!({ "type": "text", "muted": true, "text": "Tool iteration limit (1–500)" }),
+        json!({
+            "type": "input",
+            "id": "max_iterations",
+            "kind": "int",
+            "value": state.config.max_iterations().to_string(),
+            "tooltip": "Press Enter to apply. The agent asks before continuing past this limit.",
+        }),
+        json!({ "type": "text", "muted": true, "text": "Agent panel font size (9–24)" }),
+        json!({
+            "type": "input",
+            "id": "chat_font_size",
+            "kind": "int",
+            "value": state.chat_font_size_input.clone(),
+            "tooltip": "Press Enter to apply to the Agent panel.",
+        }),
         json!({ "type": "text", "muted": true, "text": "API key" }),
         json!({
             "type": "input",
@@ -810,11 +1245,20 @@ pub fn render(shared: &Shared, outbox: &Outbox) {
     let (agent, settings) = {
         let Ok(state) = shared.lock() else { return };
         let agent = state.agent_tab.map(|tab| {
-            let nodes = if state.inline_settings {
+            let mut nodes = if state.inline_settings {
                 settings_nodes(&state, true)
             } else {
                 chat_nodes(&state)
             };
+            if !state.inline_settings {
+                let font_size = state.config.chat_font_size();
+                apply_chat_font_size(&mut nodes, font_size);
+                if state.detail_view.is_some() {
+                    let detail = detail_nodes(&state);
+                    let insert_at = nodes.len().saturating_sub(3).min(2);
+                    nodes.splice(insert_at..insert_at, detail);
+                }
+            }
             (tab, nodes)
         });
         let settings = state

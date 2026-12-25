@@ -7,8 +7,9 @@ PLUGIN_DIR="$CONFIG_DIR/plugins/cerie.winc-agent"
 mkdir -p "$PLUGIN_DIR/bin" "$PLUGIN_DIR/locales"
 cp "$ROOT/plugin.json" "$ROOT/OVERVIEW.md" "$ROOT/CHANGELOG.md" "$ROOT/LICENSE" "$ROOT/README.md" "$PLUGIN_DIR/"
 cp "$ROOT/locales/en-US.json" "$ROOT/locales/zh-CN.json" "$PLUGIN_DIR/locales/"
-cp "$ROOT/bin/winc-agent" "$PLUGIN_DIR/bin/winc-agent"
-chmod 755 "$PLUGIN_DIR/bin/winc-agent"
+cp "$ROOT/bin/winc-agent" "$PLUGIN_DIR/bin/.winc-agent.new"
+chmod 755 "$PLUGIN_DIR/bin/.winc-agent.new"
+mv -f "$PLUGIN_DIR/bin/.winc-agent.new" "$PLUGIN_DIR/bin/winc-agent"
 python3 - "$CONFIG_DIR/config.json" "$STATE_DIR/state.json" <<'PY'
 import json, os, sys, tempfile
 config_path, state_path = sys.argv[1], sys.argv[2]

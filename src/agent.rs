@@ -30,7 +30,7 @@ fn system_prompt(workspace: Option<&Path>) -> String {
         .map(|p| p.display().to_string())
         .unwrap_or_else(|| "(no folder open)".to_string());
     format!(
-        "You are Winc Agent, an AI coding assistant running inside the Winc editor.\nWorkspace root: {root}\n\nUse the provided tools to inspect the workspace and make changes. Read files before editing them. Prefer small, targeted edits. Mutating tools (write_file, replace_in_file, run_command) require explicit user approval in the Winc Agent panel; if a tool is denied, do not silently retry it. Use non-interactive commands and explain risky or destructive actions. Never access paths outside the workspace. Keep answers concise and mention file paths when you make changes."
+        "You are Winc Agent, an AI coding assistant running inside the Winc editor.\nWorkspace root: {root}\n\nUse the provided tools to inspect the workspace and make changes. Read files before editing them. Prefer small, targeted edits. Mutating tools (write_file, replace_in_file, run_command) require explicit user approval in the Winc Agent panel; if a tool is denied, do not silently retry it. Use non-interactive commands and explain risky or destructive actions. Never access paths outside the workspace. Keep answers concise and mention file paths when you make changes.\nFor multi-step work, call set_todos to keep the chat's todo list current; mark finished items as done."
     )
 }
 
@@ -130,9 +130,27 @@ fn run_agent_loop(
 ) {
     let system = system_prompt(workspace.as_deref());
     let tool_specs = tools::specs();
-    let max_iterations = 24usize;
+    let mut max_iterations = state_max_iterations(&shared);
 
-    for iteration in 0..max_iterations {
+    let mut iteration = 0usize;
+    loop {
+        if iteration >= max_iterations {
+            let asked_to_continue = ask_to_continue(&shared, &outbox, max_iterations, &cancel);
+            if !asked_to_continue {
+                finish(&shared, &outbox, "Stopped: iteration limit");
+                return;
+            }
+            iteration = 0;
+            let new_cap = state_max_iterations(&shared);
+            if new_cap != max_iterations {
+                max_iterations = new_cap;
+            }
+            {
+                let Ok(mut state) = shared.lock() else { return };
+                state.chat_status = "Continuing…".to_string();
+            }
+            ui::render(&shared, &outbox);
+        }
         if cancel.is_cancelled() {
             finish(&shared, &outbox, "Stopped.");
             return;
@@ -151,6 +169,7 @@ fn run_agent_loop(
             state.history.push(History::Assistant {
                 content: String::new(),
                 tool_calls: Vec::new(),
+                reasoning: String::new(),
                 gemini_parts: None,
             });
         }
@@ -229,11 +248,13 @@ fn run_agent_loop(
                 content,
                 tool_calls,
                 gemini_parts,
+                reasoning,
             }) = state.history.last_mut()
             {
                 *content = response.content.clone();
                 *tool_calls = response.tool_calls.clone();
                 *gemini_parts = response.gemini_parts.clone();
+                *reasoning = response.reasoning.clone();
             }
             state.usage.input_tokens += response.usage.input_tokens;
             state.usage.output_tokens += response.usage.output_tokens;
@@ -242,7 +263,9 @@ fn run_agent_loop(
             if context_tokens > 0 {
                 state.last_context_tokens = context_tokens;
             }
-            state.chat_status = if response.tool_calls.is_empty() {
+            state.chat_status = if !response.reasoning.trim().is_empty() {
+                format!("Thinking: {}", clip_chars(response.reasoning.trim(), 500))
+            } else if response.tool_calls.is_empty() {
                 String::new()
             } else {
                 "Working…".to_string()
@@ -301,21 +324,48 @@ fn run_agent_loop(
                 return;
             }
         }
+        iteration += 1;
     }
+}
 
-    if let Ok(mut state) = shared.lock() {
-        state.history.push(History::Assistant {
-            content: "Stopped after reaching the tool iteration limit.".to_string(),
-            tool_calls: Vec::new(),
-            gemini_parts: None,
+fn state_max_iterations(shared: &Shared) -> usize {
+    shared
+        .lock()
+        .map(|state| state.config.max_iterations())
+        .unwrap_or(64)
+        .clamp(1, 500)
+}
+
+fn ask_to_continue(
+    shared: &Shared,
+    outbox: &Outbox,
+    max_iterations: usize,
+    cancel: &CancelToken,
+) -> bool {
+    let (tx, rx) = mpsc::channel::<bool>();
+    {
+        let Ok(mut state) = shared.lock() else {
+            return false;
+        };
+        state.pending = Some(PendingPermission {
+            description: format!(
+                "Used {max_iterations} tool rounds. Continue for another {max_iterations}?"
+            ),
+            detail: None,
+            is_diff: false,
+            category: "iterations".to_string(),
+            allow_label: Some("Continue".to_string()),
+            deny_label: Some("Stop".to_string()),
+            reply: tx,
         });
-        state.busy = false;
-        state.cancel = None;
-        state.pending = None;
-        state.chat_status = "Stopped: iteration limit".to_string();
+        state.chat_status = "Waiting to continue…".to_string();
     }
-    history::save_current(&shared);
-    ui::render(&shared, &outbox);
+    ui::render(shared, outbox);
+    let allow = rx.recv().unwrap_or(false);
+    if allow && cancel.is_cancelled() {
+        return false;
+    }
+    allow
 }
 
 fn parse_args(call: &ToolCall) -> Result<Value, String> {
@@ -340,6 +390,54 @@ fn handle_tool_call(
 ) -> Result<ToolResult, String> {
     let args = parse_args(call)?;
     match call.name.as_str() {
+        "set_todos" => {
+            let todos = args
+                .get("todos")
+                .and_then(Value::as_array)
+                .ok_or_else(|| "set_todos requires a todos array".to_string())?;
+            let mut parsed = Vec::new();
+            for item in todos {
+                let text = item
+                    .get("text")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .trim()
+                    .to_string();
+                if text.is_empty() {
+                    continue;
+                }
+                parsed.push(crate::state::TodoItem {
+                    id: item
+                        .get("id")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string(),
+                    text,
+                    status: item
+                        .get("status")
+                        .and_then(Value::as_str)
+                        .unwrap_or("pending")
+                        .to_string(),
+                });
+            }
+            let summary = {
+                let Ok(mut state) = shared.lock() else {
+                    return Err("state lock poisoned".to_string());
+                };
+                state.apply_todos(parsed);
+                format!("{} todos updated", state.todos.len())
+            };
+            history::save_current(shared);
+            ui::render(shared, outbox);
+            Ok(ToolResult {
+                model_content: format!("Todo list updated: {summary}."),
+                summary,
+                diff: None,
+                output: None,
+                language: None,
+            })
+        }
         "read_file" | "list_files" | "search_text" => {
             let result = tools::run_read_tool(&call.name, &args, workspace)?;
             {
@@ -403,6 +501,8 @@ fn handle_tool_call(
                         detail,
                         is_diff,
                         category,
+                        allow_label: None,
+                        deny_label: None,
                         reply: tx,
                     });
                     state.chat_status = "Waiting for permission…".to_string();

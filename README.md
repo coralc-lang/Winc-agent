@@ -9,13 +9,18 @@ Winc Agent is a native AI coding-agent plugin for [Winc](https://winc.si). It ru
 - **Many providers**: OpenAI, Anthropic, Google Gemini, DeepSeek, OpenRouter, Groq, Mistral, xAI, Together AI, Fireworks AI, Z.ai (GLM API and Coding Plan), Ollama, LM Studio, and a generic custom OpenAI-compatible endpoint.
 - **Custom providers**: add named OpenAI-compatible, Anthropic, or Gemini endpoints from Settings, including local models; optional default model fallback when `/models` is unavailable.
 - **Live model lists**: selecting a provider loads models from its API. Keys are user supplied and stored separately from Winc's config.
-- **Agent tools**: read files, list folders, search text, write/replace files, and run shell commands in the workspace. File snippets in chat use syntax highlighting when the language is supported.
+- **Agent tools**: read files, list folders, search text, write/replace files, run shell commands in the workspace, and maintain a per-chat todo list that is saved in the chat JSON. File snippets in chat use syntax highlighting when the language is supported.
+- **Configurable iteration limit**: set tool rounds from 1–500 in Agent Settings; the agent asks to Continue instead of stopping abruptly, even in YOLO mode.
 - **Permission controls**: approval cards for edits and commands, plus bottom-panel permission modes: Default, Auto-approve edits, Auto-approve commands, and Allow all (YOLO). Settings and permission mode remain usable while the agent is running.
 - **Diffs and review**: inline diff cards with per-file and per-hunk Accept/Reject, native Winc diff tabs, and rollback of rejected hunks to the original file output.
-- **Thinking strength**: Default, Low, Medium, High, mapped to provider-specific reasoning parameters.
+- **Thinking detail**: responses that expose reasoning have a clickable `Thinking` card; `/thinking` opens a subpanel with the latest reasoning, and `/thinking_level` still sets reasoning effort.
+- **Live todo view**: `/todos` opens a subpanel that can be refreshed while the agent is working, and the compact inline todo card expands to a list.
+- **Copy as Markdown**: every assistant response has a `Copy as Markdown` button that puts the original response text on the clipboard.
+- **Structured compiler output**: JSON diagnostics/hover results from compiler or language-server tools render as native severity cards, Markdown details, and related-location tables instead of raw text.
+- **Panel font size**: set the Agent panel text size from 9–24px in Settings.
 - **Usage display**: input/output token totals and current context size in the footer, with `/usage` for details.
 - **Compaction**: `/compact` or automatic compaction by message interval and/or context-token threshold. The model writes a JSON summary containing tasks, repository overview, decisions, files, context, next steps, and open questions. Compacted context is reused in later turns.
-- **Slash commands**: typing `/` shows filtering, clickable suggestions. Commands include `/help`, `/compact`, `/model`, `/provider`, `/thinking`, `/permissions`, `/yolo`, `/sessions`, `/session`, `/new`, `/delete`, `/usage`, `/history`, and `/settings`.
+- **Slash commands**: typing `/` shows filtering, clickable suggestions. Commands include `/help`, `/compact`, `/model`, `/provider`, `/thinking`, `/thinking_level`, `/permissions`, `/yolo`, `/sessions`, `/session`, `/new`, `/delete`, `/usage`, `/todos`, `/history`, and `/settings`.
 - **Provider correctness**: Gemini tool-call history preserves exact response parts including `thoughtSignature`; OpenAI-compatible and Anthropic use their native tool-call formats.
 - **Open JSON files**: History and compaction JSON buttons open their files in Winc using the declared file permission.
 
@@ -68,6 +73,7 @@ Compaction saves a separate JSON file:
 {
   "summary": "...",
   "repo_overview": "...",
+  "todos": [{"id": "t1", "text": "...", "status": "done"}],
   "tasks": [{ "title": "...", "status": "done", "details": "..." }],
   "decisions": ["..."],
   "files": ["..."],
@@ -83,7 +89,7 @@ Compaction files are written to local app data by default, or to `<project>/.win
 
 - Default history: `~/.local/share/winc-agent/history/<workspace>-<hash>.json`
 - Workspace history option: `<project>/.wincagent/history.json`
-- Each saved chat is a session containing raw JSON messages and optional compacted context.
+- Each saved chat is a session containing raw JSON messages, todos, and optional compacted context.
 - Settings displays the active history/compaction paths and has buttons to open the JSON files.
 - API keys and provider config live in `~/.config/winc-agent/config.json` with private permissions.
 

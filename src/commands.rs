@@ -13,7 +13,7 @@ pub const COMMANDS: &[(&str, &str)] = &[
         "List providers or switch: /provider <name|id|number>",
     ),
     (
-        "thinking",
+        "thinking_level",
         "Show or set thinking strength: default|low|medium|high",
     ),
     (
@@ -26,6 +26,8 @@ pub const COMMANDS: &[(&str, &str)] = &[
     ("new", "Start a new chat"),
     ("delete", "Delete current chat or /delete <number>"),
     ("usage", "Show accumulated token usage"),
+    ("todos", "Show the current todo list with status"),
+    ("thinking", "Show thinking detail for the latest response"),
     ("history", "Show the JSON history file path"),
     ("settings", "Open Agent Settings"),
 ];
@@ -61,6 +63,7 @@ fn reply(shared: &Shared, outbox: &Outbox, text: &str) {
             content: text.to_string(),
             tool_calls: Vec::new(),
             gemini_parts: None,
+            reasoning: String::new(),
         });
         state.chat_status.clear();
         state.near_end = true;
@@ -76,6 +79,46 @@ fn help_text() -> String {
         lines.push(format!("- `/{name}` — {description}"));
     }
     lines.join("\n")
+}
+
+fn todos_text(shared: &Shared) -> String {
+    let todos = shared
+        .lock()
+        .map(|state| state.todos.clone())
+        .unwrap_or_default();
+    if todos.is_empty() {
+        return "No todos in this chat yet.".to_string();
+    }
+    let mut lines = vec!["**Todos**".to_string()];
+    let done = todos.iter().filter(|todo| todo.status == "done").count();
+    lines.push(format!("{} of {} done", done, todos.len()));
+    for todo in todos {
+        lines.push(format!(
+            "- **{}** {} — `{}`",
+            todo.id, todo.text, todo.status
+        ));
+    }
+    lines.join("\n")
+}
+
+fn thinking_text(shared: &Shared) -> String {
+    let reasoning = shared
+        .lock()
+        .ok()
+        .and_then(|state| {
+            state.history.iter().rev().find_map(|item| match item {
+                History::Assistant { reasoning, .. } if !reasoning.trim().is_empty() => {
+                    Some(reasoning.clone())
+                }
+                _ => None,
+            })
+        })
+        .unwrap_or_default();
+    if reasoning.trim().is_empty() {
+        "No thinking text is available in this chat yet.".to_string()
+    } else {
+        format!("**Latest thinking**\n\n{}", reasoning.trim())
+    }
 }
 fn parse_thinking(arg: &str) -> Option<String> {
     match arg.trim().to_ascii_lowercase().as_str() {
@@ -258,7 +301,7 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
             crate::change_provider(shared, outbox, index);
             reply(shared, outbox, &format!("Switched provider to **{name}**."));
         }
-        "thinking" => {
+        "thinking_level" => {
             let (current, _) = {
                 let Ok(state) = shared.lock() else {
                     return true;
@@ -506,6 +549,19 @@ pub fn handle(shared: &Shared, outbox: &Outbox, prompt: &str) -> bool {
             }
             ui::render(shared, outbox);
             ui::focus_prompt(shared, outbox);
+        }
+        "todos" => {
+            if let Ok(mut state) = shared.lock() {
+                state.expanded_todos = true;
+                state.detail_view = Some("todos".to_string());
+            }
+            reply(shared, outbox, &todos_text(shared));
+        }
+        "thinking" => {
+            if let Ok(mut state) = shared.lock() {
+                state.detail_view = Some("thinking".to_string());
+            }
+            reply(shared, outbox, &thinking_text(shared));
         }
         "history" => {
             let path = {

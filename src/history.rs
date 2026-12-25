@@ -26,6 +26,8 @@ pub struct SavedSession {
     #[serde(default)]
     pub file_changes: Vec<crate::state::FileChange>,
     #[serde(default)]
+    pub todos: Vec<crate::state::TodoItem>,
+    #[serde(default)]
     pub change_counter: u64,
 }
 
@@ -209,6 +211,7 @@ fn load_file(workspace: Option<&Path>) -> SavedWorkspace {
             compacted_until: 0,
             usage: Usage::default(),
             file_changes: Vec::new(),
+            todos: Vec::new(),
             change_counter: 0,
         });
         write_file(workspace, &saved);
@@ -260,8 +263,12 @@ pub fn load_into_state(state: &mut AppState) {
     state.usage = Usage::default();
     state.last_context_tokens = 0;
     state.file_changes.clear();
+    state.todos.clear();
     state.change_counter = 0;
     state.expanded_change = None;
+    state.expanded_thinking = None;
+    state.expanded_todos = false;
+    state.detail_view = None;
     crate::changes::collapse(&mut state.file_changes);
     state.sessions = list_sessions(state.workspace.as_deref());
 }
@@ -286,8 +293,12 @@ pub fn start_new(shared: &Shared) {
         state.usage = Usage::default();
         state.last_context_tokens = 0;
         state.file_changes.clear();
+        state.todos.clear();
         state.change_counter = 0;
         state.expanded_change = None;
+        state.expanded_thinking = None;
+        state.expanded_todos = false;
+        state.detail_view = None;
         state.pending = None;
         state.near_end = true;
     }
@@ -313,8 +324,12 @@ pub fn select_session(shared: &Shared, id: Option<&str>) {
         state.usage = session.usage;
         state.last_context_tokens = 0;
         state.file_changes = session.file_changes;
+        state.todos = session.todos;
         state.change_counter = session.change_counter;
         state.expanded_change = None;
+        state.expanded_thinking = None;
+        state.expanded_todos = false;
+        state.detail_view = None;
         crate::changes::collapse(&mut state.file_changes);
         state.pending = None;
         state.chat_status.clear();
@@ -332,6 +347,7 @@ pub fn save_current(shared: &Shared) {
         compacted_until,
         usage,
         file_changes,
+        todos,
         change_counter,
     ) = {
         let Ok(state) = shared.lock() else { return };
@@ -347,6 +363,7 @@ pub fn save_current(shared: &Shared) {
                 crate::changes::collapse(&mut changes);
                 changes
             },
+            state.todos.clone(),
             state.change_counter,
         )
     };
@@ -367,6 +384,7 @@ pub fn save_current(shared: &Shared) {
         session.compacted_until = compacted_until;
         session.usage = usage;
         session.file_changes = file_changes;
+        session.todos = todos;
         session.change_counter = change_counter;
     } else {
         saved.sessions.push(SavedSession {
@@ -378,6 +396,7 @@ pub fn save_current(shared: &Shared) {
             compacted_until,
             usage,
             file_changes,
+            todos,
             change_counter,
         });
     }
@@ -505,6 +524,7 @@ pub fn model_history(state: &AppState) -> Vec<History> {
                 .to_string(),
             tool_calls: Vec::new(),
             gemini_parts: None,
+            reasoning: String::new(),
         });
     }
     let start = state.compacted_until.min(state.history.len());
@@ -538,6 +558,7 @@ pub fn delete_session(shared: &Shared, id: Option<&str>) -> bool {
             state.usage = Usage::default();
             state.last_context_tokens = 0;
             state.pending = None;
+            state.todos.clear();
             state.near_end = true;
             state.sessions = list_sessions(workspace.as_deref());
         }

@@ -179,6 +179,29 @@ pub fn specs() -> Vec<ToolSpec> {
             }),
         },
         ToolSpec {
+            name: "set_todos".to_string(),
+            description: "Set or update the current chat's todo list. Use this to plan multi-step work and mark items as done. Status may be pending, in_progress, done, blocked, or cancelled.".to_string(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "todos": {
+                        "type": "array",
+                        "description": "Complete replacement todo list for this chat",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "id": { "type": "string", "description": "Stable short id like t1" },
+                                "text": { "type": "string", "description": "Todo text" },
+                                "status": { "type": "string", "enum": ["pending", "in_progress", "done", "blocked", "cancelled"] }
+                            },
+                            "required": ["text"]
+                        }
+                    }
+                },
+                "required": ["todos"]
+            }),
+        },
+        ToolSpec {
             name: "write_file".to_string(),
             description: "Create or overwrite a file with the given content. Requires user approval and shows a diff.".to_string(),
             schema: json!({

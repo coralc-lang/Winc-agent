@@ -228,6 +228,10 @@ pub struct Config {
     pub auto_approve_commands: bool,
     #[serde(default)]
     pub yolo: bool,
+    #[serde(default = "default_max_iterations")]
+    pub max_iterations: usize,
+    #[serde(default = "default_chat_font_size")]
+    pub chat_font_size: u32,
     #[serde(default)]
     pub history_in_workspace: bool,
     #[serde(default = "default_compact_every")]
@@ -246,6 +250,14 @@ fn default_compact_every() -> usize {
     40
 }
 
+fn default_max_iterations() -> usize {
+    64
+}
+
+fn default_chat_font_size() -> u32 {
+    14
+}
+
 impl Default for Config {
     fn default() -> Self {
         Self {
@@ -257,6 +269,8 @@ impl Default for Config {
             auto_approve_edits: false,
             auto_approve_commands: false,
             yolo: false,
+            max_iterations: default_max_iterations(),
+            chat_font_size: default_chat_font_size(),
             history_in_workspace: false,
             compact_every: default_compact_every(),
             compact_after_tokens: default_compact_after_tokens(),
@@ -288,6 +302,14 @@ impl Config {
             .cloned()
             .filter(|m| !m.trim().is_empty())
             .unwrap_or_else(|| def.default_model.clone())
+    }
+
+    pub fn max_iterations(&self) -> usize {
+        self.max_iterations.clamp(1, 500)
+    }
+
+    pub fn chat_font_size(&self) -> u32 {
+        self.chat_font_size.clamp(9, 24)
     }
 
     pub fn api_key_for(&self, def: &ProviderDef) -> String {
